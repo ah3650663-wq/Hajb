@@ -1,0 +1,10 @@
+{
+  "appId": "com.hajb.app",
+  "appName": "حجب",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#050506",
+    "allowMixedContent": true
+  }
+}

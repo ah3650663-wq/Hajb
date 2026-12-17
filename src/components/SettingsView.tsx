@@ -1,9 +1,13 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   Image as ImageIcon,
   Moon,
+  Package,
   Plus,
   RotateCcw,
   Sparkles,
@@ -47,6 +51,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
   const [newWord, setNewWord] = useState('');
   const [newBlockedWord, setNewBlockedWord] = useState('');
+  const [copiedAppUrl, setCopiedAppUrl] = useState(false);
+
+  const handleCopyAppUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      setCopiedAppUrl(true);
+      window.setTimeout(() => setCopiedAppUrl(false), 2500);
+    } catch {
+      // Ignore clipboard failures in restricted frames
+    }
+  };
 
   const toggleFlag = (
     key: keyof Pick<
@@ -127,17 +142,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
-      {/* Installable Mobile App (PWA) Section */}
-      <section className="bg-white dark:bg-[#0c0c0e] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1 max-w-xl">
-          <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-            تثبيت «حجب» كتطبيق على جوالك
-          </h2>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
-            ثبّت التطبيق مباشرة على شاشة الجوال الرئيسية (Android WebAPK أو iPhone) ليعمل بملء الشاشة وبدون اتصال بالإنترنت للأزرار والفلتر المحلي.
-          </p>
+      {/* Installable Mobile App & Android APK Packaging Section */}
+      <section className="bg-white dark:bg-[#0c0c0e] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 max-w-xl">
+            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+              <Package className="w-4 h-4 text-emerald-500" aria-hidden="true" />
+              <span>نسخة Android (APK / WebAPK) والتثبيت على الجوال</span>
+            </h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
+              ثبّت التطبيق فوراً كحزمة WebAPK على أندرويد، أو استخرج ملف <span className="font-mono">.apk</span> جاهز للتوزيع عبر PWABuilder أو أتمتة GitHub Actions المرفقة في المشروع.
+            </p>
+          </div>
+          <PWAInstallButton variant="card" />
         </div>
-        <PWAInstallButton variant="card" />
+
+        <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+            لتحويل رابط النشر إلى ملف <span className="font-mono">Hajb.apk</span>: انسخ رابط التطبيق وافتح PWABuilder، أو ادفع المشروع إلى GitHub لتوليد APK تلقائياً عبر Capacitor.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyAppUrl()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#070708] text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 whitespace-nowrap"
+            >
+              {copiedAppUrl ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                  <span>تم نسخ الرابط</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>نسخ رابط التطبيق</span>
+                </>
+              )}
+            </button>
+            <a
+              href="https://www.pwabuilder.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 hover:opacity-90 whitespace-nowrap"
+            >
+              <span>توليد ملف APK عبر PWABuilder</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
       </section>
 
       {/* Optional Shield Cover Image (16:9 strict validation) */}
