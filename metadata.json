@@ -1,0 +1,6 @@
+{
+  "name": "Hajb",
+  "description": "حجب — زر طوارئ على جوالك لإعتام شاشة التلفزيون (LG) عبر الواي فاي فوراً مع استمرار الصوت واللعب دون انقطاع.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
