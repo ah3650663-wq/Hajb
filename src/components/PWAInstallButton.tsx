@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Smartphone, X } from 'lucide-react';
+import { Download, ExternalLink, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -16,7 +16,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     if (variant === 'card') {
       return (
         <div className="p-4 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-200">
-          التطبيق مثبّت ويعمل الآن كـ تطبيق مستقل على جهازك.
+          التطبيق مثبّت ويعمل الآن كتطبيق مستقل على جهازك.
         </div>
       );
     }
@@ -31,20 +31,22 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors whitespace-nowrap"
       >
         <Download className="w-4 h-4" aria-hidden="true" />
-        <span>تثبيت التطبيق على الجوال</span>
+        <span>تثبيت التطبيق الآن</span>
       </button>
     );
   }
+
+  const appUrl = typeof window !== 'undefined' ? window.location.origin : '/';
 
   return (
     <>
       <button
         type="button"
         onClick={() => setShowGuide(true)}
-        className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#070708] text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 transition-colors whitespace-nowrap"
+        className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors whitespace-nowrap"
       >
-        <Smartphone className="w-4 h-4 text-emerald-500" aria-hidden="true" />
-        <span>{isIOS ? 'تثبيت على آيفون' : 'طريقة التثبيت على الجوال'}</span>
+        <Smartphone className="w-4 h-4" aria-hidden="true" />
+        <span>{isIOS ? 'تثبيت على آيفون' : 'تثبيت التطبيق على الجوال'}</span>
       </button>
 
       {showGuide && (
@@ -66,25 +68,34 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
             {isIOS ? (
               <ol className="text-xs text-neutral-600 dark:text-neutral-300 space-y-2 leading-relaxed list-decimal list-inside">
-                <li>افتح الصفحة عبر متصفح Safari.</li>
-                <li>اضغط زر المشاركة في شريط Safari بالأسفل.</li>
-                <li>اختر «إضافة إلى الشاشة الرئيسية» ثم «إضافة».</li>
+                <li>افتح الرابط في متصفح Safari مباشرة (خارج نافذة المعاينة).</li>
+                <li>اضغط زر المشاركة بالأسفل ثم «إضافة إلى الشاشة الرئيسية».</li>
               </ol>
             ) : (
               <ol className="text-xs text-neutral-600 dark:text-neutral-300 space-y-2 leading-relaxed list-decimal list-inside">
-                <li>افتح رابط التطبيق من متصفح Chrome على جوالك الأندرويد.</li>
-                <li>اضغط قائمة النقاط الثلاث (⋮) أعلى Chrome.</li>
-                <li>اختر «تثبيت التطبيق» أو «الإضافة إلى الشاشة الرئيسية» ليتثبت فوراً مثل تطبيق Android أصلي.</li>
+                <li>افتح التطبيق في نافذة مستقلة عبر Chrome على جوالك الأندرويد.</li>
+                <li>اضغط قائمة النقاط الثلاث (⋮) ثم «تثبيت التطبيق» — سيثبّت فوراً كتطبيق أندرويد مستقل بأيقونة «حجب».</li>
               </ol>
             )}
 
-            <button
-              type="button"
-              onClick={() => setShowGuide(false)}
-              className="w-full min-h-[42px] rounded-xl bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 text-xs font-semibold"
-            >
-              فهمت
-            </button>
+            <div className="flex flex-col gap-2">
+              <a
+                href={appUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              >
+                <span>فتح التطبيق للتثبيت المباشر</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowGuide(false)}
+                className="w-full min-h-[40px] rounded-xl border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 text-xs font-medium"
+              >
+                إغلاق
+              </button>
+            </div>
           </div>
         </div>
       )}

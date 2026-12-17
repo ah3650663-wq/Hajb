@@ -148,10 +148,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="space-y-1 max-w-xl">
             <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <Package className="w-4 h-4 text-emerald-500" aria-hidden="true" />
-              <span>نسخة Android (APK / WebAPK) والتثبيت على الجوال</span>
+              <span>تثبيت التطبيق على الجوال (جاهز بدون GitHub)</span>
             </h2>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
-              ثبّت التطبيق فوراً كحزمة WebAPK على أندرويد، أو استخرج ملف <span className="font-mono">.apk</span> جاهز للتوزيع عبر PWABuilder أو أتمتة GitHub Actions المرفقة في المشروع.
+              التطبيق مجهّز بالكامل للتثبيت الفوري على أندرويد (WebAPK مستقل بأيقونة حجب وبدون شريط متصفح) وعلى آيفون، ويعمل للأزرار والفلتر المحلي بدون إنترنت.
             </p>
           </div>
           <PWAInstallButton variant="card" />
@@ -159,7 +159,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3">
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            لتحويل رابط النشر إلى ملف <span className="font-mono">Hajb.apk</span>: انسخ رابط التطبيق وافتح PWABuilder، أو ادفع المشروع إلى GitHub لتوليد APK تلقائياً عبر Capacitor.
+            ولو حبيت ملف <span className="font-mono">.apk</span> منفصل للمشاركة: انسخ الرابط وحوّله في خطوة واحدة عبر PWABuilder بدون أي برمجة.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -185,7 +185,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               rel="noopener noreferrer"
               className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 hover:opacity-90 whitespace-nowrap"
             >
-              <span>توليد ملف APK عبر PWABuilder</span>
+              <span>استخراج ملف APK</span>
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
             </a>
           </div>
