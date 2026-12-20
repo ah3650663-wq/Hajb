@@ -340,7 +340,7 @@ export function App() {
 
   const [connectionStatus, setConnectionStatus] = useState<LgConnectionStatus>('simulator');
   const [connectionDetail, setConnectionDetail] = useState('وضع المعاينة التفاعلية جاهز');
-  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
 
   const [pairedTv, setPairedTv] = useState<PairedTvState>({
     connected: false,
@@ -365,18 +365,18 @@ export function App() {
     [state.devices, state.activeDeviceId]
   );
 
-  // Single health check for optional server-side Gemini availability
+  // Single health check for optional server-side AI providers
   useEffect(() => {
     let active = true;
     fetch('/api/health')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { geminiConfigured?: boolean } | null) => {
-        if (active && data && typeof data.geminiConfigured === 'boolean') {
-          setGeminiConfigured(data.geminiConfigured);
+      .then((data: { aiConfigured?: boolean } | null) => {
+        if (active && data && typeof data.aiConfigured === 'boolean') {
+          setAiConfigured(data.aiConfigured);
         }
       })
       .catch(() => {
-        if (active) setGeminiConfigured(false);
+        if (active) setAiConfigured(false);
       });
     return () => {
       active = false;
@@ -1064,7 +1064,7 @@ export function App() {
             onUpdateSettings={(next) => setState((prev) => ({ ...prev, settings: next }))}
             pairedTv={pairedTv}
             gamepad={gamepad}
-            geminiConfigured={geminiConfigured}
+            aiConfigured={aiConfigured}
             screenHidden={screenHidden}
             onToggleScreen={handleToggleScreen}
             onSendSubtitleToTv={handleSendSubtitleToTv}
@@ -1080,7 +1080,7 @@ export function App() {
             onUpdateSettings={(next) => setState((prev) => ({ ...prev, settings: next }))}
             pairedTv={pairedTv}
             gamepad={gamepad}
-            geminiConfigured={geminiConfigured}
+            aiConfigured={aiConfigured}
             liveStreamActive={liveStreamActive}
             onNavigateTab={(tab) => setActiveTab(tab)}
             onOpenConsoleOnMain={() => {
@@ -1219,7 +1219,7 @@ export function App() {
                     },
                   }))
                 }
-                geminiConfigured={geminiConfigured}
+                aiConfigured={aiConfigured}
                 onActivateScenario={handleActivateScenario}
                 onToggleSubtitles={() =>
                   setState((prev) => ({
@@ -1245,7 +1245,7 @@ export function App() {
             {shieldSubTab === 'settings' && (
               <SettingsView
                 settings={state.settings}
-                geminiConfigured={geminiConfigured}
+                aiConfigured={aiConfigured}
                 isDark={isDark}
                 onToggleTheme={() => setIsDark((d) => !d)}
                 onUpdateSettings={(next) =>

@@ -37,7 +37,7 @@ import {
   renderDialectPresetLine,
   translateLocallyByDialect,
 } from '../data/languagePacks';
-import { translateWithFreeNeural, translateWithGemini } from '../utils/geminiTranslator';
+import { translateWithAi, translateWithFreeNeural } from '../utils/geminiTranslator';
 import {
   recognizeSubtitleFromSource,
   resetOcrFrameCache,
@@ -49,7 +49,7 @@ interface LiveTranslatorViewProps {
   onUpdateSettings: (next: HajbSettings) => void;
   pairedTv: PairedTvState;
   gamepad: GamepadStatus;
-  geminiConfigured: boolean | null;
+  aiConfigured: boolean | null;
   screenHidden: boolean;
   onToggleScreen: () => void;
   onSendSubtitleToTv: (payload: SyncedSubtitlePayload | null) => void;
@@ -69,7 +69,7 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
   onUpdateSettings,
   pairedTv,
   gamepad,
-  geminiConfigured,
+  aiConfigured,
   screenHidden,
   onToggleScreen,
   onSendSubtitleToTv,
@@ -279,10 +279,10 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
         setLiveLine(baseLine);
       }
 
-      // Step 2: Optional Gemini Free Tier upgrade when GEMINI_API_KEY is configured on server
-      if (settings.aiLiveTranslationEnabled && geminiConfigured === true) {
+      // Step 2: Optional Groq translation with Gemini fallback.
+      if (settings.aiLiveTranslationEnabled && aiConfigured === true) {
         try {
-          const aiRes = await translateWithGemini({
+          const aiRes = await translateWithAi({
             text: clean,
             mode: settings.profanityMode,
             dialect: settings.activeDialect,
@@ -294,7 +294,7 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
             filteredArabic: aiRes.translatedArabic,
             replacedCount: aiRes.replacedCount,
             detectedCategories: aiRes.detectedCategories,
-            translationSource: 'gemini',
+            translationSource: 'ai',
           });
           return;
         } catch {
@@ -335,7 +335,7 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
     },
     [
       activeGlossaryEntries,
-      geminiConfigured,
+      aiConfigured,
       pushTranslatedLine,
       settings.activeDialect,
       settings.aiLiveTranslationEnabled,
@@ -1266,8 +1266,8 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
               </button>
             </form>
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-              {geminiConfigured
-                ? 'يعمل بالترجمة العصبية المجانية + ترقية تلقائية عبر Gemini AI (الفئة المجانية) مع محوّل اللهجات المحلي.'
+              {aiConfigured
+                ? 'يعمل بالترجمة العصبية المجانية مع Groq كخيار أساسي وGemini كاحتياط، إضافة إلى محوّل اللهجات المحلي.'
                 : 'يعمل الآن بمحرك ترجمة عصبية مجاني 100% بدون مفتاح API + محوّل اللهجات المحلي وذاكرة سريعة للتكرار.'}
             </p>
           </div>

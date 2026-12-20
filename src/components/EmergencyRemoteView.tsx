@@ -45,7 +45,7 @@ import {
   GTA_CHASE_DIALOGUES,
   renderPresetDialogue,
 } from '../utils/profanityFilter';
-import { translateWithGemini } from '../utils/geminiTranslator';
+import { translateWithAi } from '../utils/geminiTranslator';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface EmergencyRemoteViewProps {
@@ -68,7 +68,7 @@ interface EmergencyRemoteViewProps {
   onChangeCoverMode: (mode: ShieldCoverMode) => void;
   onChangeProfanityMode: (mode: ProfanityFilterMode) => void;
   onToggleAiTranslation: () => void;
-  geminiConfigured: boolean | null;
+  aiConfigured: boolean | null;
   onActivateScenario: (scenario: ShieldScenarioId) => void;
   onToggleSubtitles: () => void;
   onToggleScreen: () => void;
@@ -105,7 +105,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
   onChangeCoverMode,
   onChangeProfanityMode,
   onToggleAiTranslation,
-  geminiConfigured,
+  aiConfigured,
   onActivateScenario,
   onToggleSubtitles,
   onToggleScreen,
@@ -139,10 +139,10 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
   const [micError, setMicError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
-  const topCustomRawRef = useRef<{ id: string; rawText: string; isGemini: boolean } | null>(null);
+  const topCustomRawRef = useRef<{ id: string; rawText: string; isAi: boolean } | null>(null);
   const pauseAutoRotateUntilRef = useRef<number>(0);
 
-  const effectiveAiActive = geminiConfigured === true && settings.aiLiveTranslationEnabled;
+  const effectiveAiActive = aiConfigured === true && settings.aiLiveTranslationEnabled;
   const currentSubtitle = subtitleFeed[0];
 
   useEffect(() => {
@@ -193,11 +193,11 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
     }
 
     const customTop = topCustomRawRef.current;
-    if (customTop && customTop.isGemini && effectiveAiActive) {
+    if (customTop && customTop.isAi && effectiveAiActive) {
       let cancelled = false;
       setIsTranslating(true);
       setAiError(null);
-      translateWithGemini({
+      translateWithAi({
         text: customTop.rawText,
         mode: settings.profanityMode,
         customReplacements: settings.customFunnyWords,
@@ -213,7 +213,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
                     filteredArabic: res.translatedArabic,
                     replacedCount: res.replacedCount,
                     detectedCategories: res.detectedCategories,
-                    translationSource: 'gemini',
+                    translationSource: 'ai',
                   }
                 : item
             )
@@ -221,7 +221,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
         })
         .catch((err) => {
           if (cancelled) return;
-          setAiError(err instanceof Error ? err.message : 'تعذر الاتصال بخدمة Gemini.');
+          setAiError(err instanceof Error ? err.message : 'تعذر الاتصال بمحرك الترجمة الذكي.');
         })
         .finally(() => {
           if (!cancelled) setIsTranslating(false);
@@ -398,28 +398,28 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
     if (effectiveAiActive) {
       setIsTranslating(true);
       try {
-        const res = await translateWithGemini({
+        const res = await translateWithAi({
           text: raw,
           mode: settings.profanityMode,
           customReplacements: settings.customFunnyWords,
           customBlockedWords: settings.customBlockedWords,
         });
         const lineId = `sub-custom-${Date.now()}`;
-        topCustomRawRef.current = { id: lineId, rawText: raw, isGemini: true };
+        topCustomRawRef.current = { id: lineId, rawText: raw, isAi: true };
         const line: SubtitleLine = {
           id: lineId,
-          speaker: 'ترجمة Gemini السودانية',
+          speaker: 'ترجمة ذكية سودانية',
           rawText: raw,
           filteredArabic: res.translatedArabic,
           replacedCount: res.replacedCount,
           detectedCategories: res.detectedCategories,
           timestamp: nowTime,
-          translationSource: 'gemini',
+          translationSource: 'ai',
         };
         setSubtitleFeed((feed) => [line, ...feed].slice(0, 4));
         setCustomInput('');
       } catch (err) {
-        setAiError(err instanceof Error ? err.message : 'تعذر الاتصال بخدمة Gemini.');
+        setAiError(err instanceof Error ? err.message : 'تعذر الاتصال بمحرك الترجمة الذكي.');
       } finally {
         setIsTranslating(false);
       }
@@ -433,7 +433,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
       settings.customBlockedWords
     );
     const lineId = `sub-custom-${Date.now()}`;
-    topCustomRawRef.current = { id: lineId, rawText: raw, isGemini: false };
+    topCustomRawRef.current = { id: lineId, rawText: raw, isAi: false };
     const line: SubtitleLine = {
       id: lineId,
       speaker: 'اختبار محلي',
@@ -496,7 +496,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
 
       if (effectiveAiActive && last.isFinal) {
         setIsTranslating(true);
-        translateWithGemini({
+        translateWithAi({
           text: transcript,
           mode: settings.profanityMode,
           customReplacements: settings.customFunnyWords,
@@ -504,21 +504,21 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
         })
           .then((res) => {
             const lineId = `sub-mic-${Date.now()}`;
-            topCustomRawRef.current = { id: lineId, rawText: transcript, isGemini: true };
+            topCustomRawRef.current = { id: lineId, rawText: transcript, isAi: true };
             const line: SubtitleLine = {
               id: lineId,
-              speaker: 'مايك + Gemini',
+              speaker: 'مايك + ترجمة ذكية',
               rawText: transcript,
               filteredArabic: res.translatedArabic,
               replacedCount: res.replacedCount,
               detectedCategories: res.detectedCategories,
               timestamp: nowTime,
-              translationSource: 'gemini',
+              translationSource: 'ai',
             };
             setSubtitleFeed((feed) => [line, ...feed].slice(0, 4));
           })
           .catch((err) => {
-            setAiError(err instanceof Error ? err.message : 'تعذر الترجمة عبر Gemini.');
+            setAiError(err instanceof Error ? err.message : 'تعذرت الترجمة الذكية.');
           })
           .finally(() => setIsTranslating(false));
         return;
@@ -1189,9 +1189,9 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (geminiConfigured === false) {
+                    if (aiConfigured === false) {
                       setAiError(
-                        'مفتاح Gemini غير مفعّل على الخادم؛ يعمل حالياً بالفلتر السوداني المحلي (لتفعيل Gemini أضف GEMINI_API_KEY في Secrets).'
+                        'لم يُفعّل Groq أو Gemini على الخادم؛ يعمل حالياً بالفلتر السوداني المحلي.'
                       );
                       return;
                     }
@@ -1207,8 +1207,8 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
                   <Sparkles className="w-3 h-3" aria-hidden="true" />
                   <span>
                     {effectiveAiActive
-                      ? 'Gemini AI مفعّل'
-                      : geminiConfigured === false
+                      ? 'الترجمة الذكية مفعّلة'
+                      : aiConfigured === false
                       ? 'فلتر سوداني محلي'
                       : 'محلي فقط'}
                   </span>

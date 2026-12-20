@@ -33,7 +33,7 @@ import {
 
 interface SettingsViewProps {
   settings: HajbSettings;
-  geminiConfigured: boolean | null;
+  aiConfigured: boolean | null;
   isDark: boolean;
   onToggleTheme: () => void;
   onUpdateSettings: (next: HajbSettings) => void;
@@ -42,7 +42,7 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
-  geminiConfigured,
+  aiConfigured,
   isDark,
   onToggleTheme,
   onUpdateSettings,
@@ -427,9 +427,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              if (geminiConfigured === false) {
+              if (aiConfigured === false) {
                 setWordFeedback(
-                  'مفتاح GEMINI_API_KEY غير مضاف في Secrets على الخادم، لذلك يعمل التطبيق بالفلتر السوداني المحلي بدون أخطاء.'
+                  'لم يُضَف مفتاح Groq أو Gemini إلى أسرار الخادم، لذلك يعمل التطبيق بالفلتر السوداني المحلي.'
                 );
                 return;
               }
@@ -437,18 +437,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               toggleFlag('aiLiveTranslationEnabled');
             }}
             className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap ${
-              geminiConfigured === true && settings.aiLiveTranslationEnabled
+              aiConfigured === true && settings.aiLiveTranslationEnabled
                 ? 'border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                 : 'border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
             <span>
-              {geminiConfigured === false
-                ? 'الفلتر السوداني المحلي (بدون مفتاح Gemini)'
+              {aiConfigured === false
+                ? 'الفلتر السوداني المحلي (بدون مفتاح AI)'
                 : settings.aiLiveTranslationEnabled
-                ? 'ترجمة Gemini الحية مفعّلة'
-                : 'تفعيل ترجمة Gemini الحية'}
+                ? 'الترجمة الذكية الحية مفعّلة'
+                : 'تفعيل الترجمة الذكية الحية'}
             </span>
           </button>
         </div>
