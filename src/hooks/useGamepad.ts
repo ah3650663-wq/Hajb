@@ -6,6 +6,8 @@ export interface GamepadStatus {
   name: string;
   controllerType: 'playstation' | 'xbox' | 'generic' | null;
   pressedButtons: number[];
+  connectedCount: number;
+  lastChangedAt: number | null;
 }
 
 function detectControllerType(id: string): 'playstation' | 'xbox' | 'generic' {
@@ -13,6 +15,13 @@ function detectControllerType(id: string): 'playstation' | 'xbox' | 'generic' {
   if (/dualsense|dualshock|playstation|sony|054c/.test(lower)) return 'playstation';
   if (/xbox|xinput|microsoft|045e/.test(lower)) return 'xbox';
   return 'generic';
+}
+
+export function getControllerShortLabel(status: GamepadStatus): string {
+  if (!status.connected) return 'غير متصلة';
+  if (status.controllerType === 'playstation') return 'يد PlayStation متصلة';
+  if (status.controllerType === 'xbox') return 'يد Xbox متصلة';
+  return 'يد تحكم متصلة';
 }
 
 function isComboActive(combo: ControllerShieldCombo, pressed: boolean[]): boolean {
@@ -39,6 +48,8 @@ export function useGamepad(
     name: '',
     controllerType: null,
     pressedButtons: [],
+    connectedCount: 0,
+    lastChangedAt: null,
   });
 
   const comboHeldRef = useRef(false);
@@ -52,9 +63,19 @@ export function useGamepad(
 
     let animId = 0;
 
-    const poll = () => {
-      const pads = navigator.getGamepads();
-      const activePad = Array.from(pads).find((p): p is Gamepad => p !== null);
+    const readPads = (eventPad?: Gamepad | null) => {
+      let pads: (Gamepad | null)[] = [];
+      try {
+        pads = Array.from(navigator.getGamepads());
+      } catch {
+        pads = [];
+      }
+      if (eventPad && !pads.some((p) => p && p.index === eventPad.index)) {
+        pads = [eventPad, ...pads];
+      }
+
+      const validPads = pads.filter((p): p is Gamepad => p !== null && p.connected !== false);
+      const activePad = validPads[0] ?? null;
 
       if (activePad) {
         const pressedFlags = activePad.buttons.map((b) => b.pressed);
@@ -74,39 +95,54 @@ export function useGamepad(
         setStatus((prev) => {
           const sameName = prev.name === activePad.id;
           const sameConn = prev.connected === true;
+          const sameCount = prev.connectedCount === validPads.length;
           const sameBtns =
             prev.pressedButtons.length === pressedIndices.length &&
             prev.pressedButtons.every((v, i) => v === pressedIndices[i]);
-          if (sameName && sameConn && sameBtns) return prev;
+          if (sameName && sameConn && sameCount && sameBtns) return prev;
           return {
             connected: true,
             name: activePad.id,
             controllerType: detectControllerType(activePad.id),
             pressedButtons: pressedIndices,
+            connectedCount: validPads.length,
+            lastChangedAt: sameConn && sameName ? prev.lastChangedAt : Date.now(),
           };
         });
       } else {
         comboHeldRef.current = false;
         setStatus((prev) =>
           prev.connected
-            ? { connected: false, name: '', controllerType: null, pressedButtons: [] }
+            ? {
+                connected: false,
+                name: '',
+                controllerType: null,
+                pressedButtons: [],
+                connectedCount: 0,
+                lastChangedAt: Date.now(),
+              }
             : prev
         );
       }
+    };
 
+    const poll = () => {
+      readPads();
       animId = window.requestAnimationFrame(poll);
     };
 
-    const onConnected = () => poll();
-    const onDisconnected = () => poll();
+    const onConnected = (e: GamepadEvent) => readPads(e.gamepad);
+    const onDisconnected = () => readPads();
 
     window.addEventListener('gamepadconnected', onConnected);
     window.addEventListener('gamepaddisconnected', onDisconnected);
+    const fallbackTimer = window.setInterval(() => readPads(), 500);
     animId = window.requestAnimationFrame(poll);
 
     return () => {
       window.removeEventListener('gamepadconnected', onConnected);
       window.removeEventListener('gamepaddisconnected', onDisconnected);
+      window.clearInterval(fallbackTimer);
       window.cancelAnimationFrame(animId);
     };
   }, [shieldCombo]);

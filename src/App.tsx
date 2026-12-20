@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
+  Gamepad2,
   Languages,
   QrCode,
   ScanText,
@@ -29,7 +30,7 @@ import { DEFAULT_FUNNY_REPLACEMENTS } from './utils/profanityFilter';
 import { SHIELD_PRESETS } from './data/presets';
 import { GAME_GLOSSARIES } from './data/languagePacks';
 import { YallaArabiPairClient } from './utils/pairClient';
-import { useGamepad } from './hooks/useGamepad';
+import { getControllerShortLabel, useGamepad } from './hooks/useGamepad';
 import { LiveTranslatorView } from './components/LiveTranslatorView';
 import { ReadinessHubView } from './components/ReadinessHubView';
 import { LanguagePacksView } from './components/LanguagePacksView';
@@ -40,6 +41,7 @@ import { EmergencyRemoteView } from './components/EmergencyRemoteView';
 import { SettingsView } from './components/SettingsView';
 import { HistoryView } from './components/HistoryView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 type AppTab = 'live' | 'setup' | 'packs' | 'tv' | 'shield';
 type ShieldSubTab = 'remote' | 'settings' | 'history';
@@ -98,6 +100,9 @@ const DEFAULT_REMOTE_PLAY_CONFIG = {
     resolution: '720p' as const,
     fps: 60 as const,
     localStreamUrl: 'http://127.0.0.1:4100/stream',
+    isPaired: false,
+    pairedAt: null,
+    consoleName: 'PlayStation 5 / PS4',
   },
   xbox: {
     consoleIp: '192.168.1.60',
@@ -107,6 +112,9 @@ const DEFAULT_REMOTE_PLAY_CONFIG = {
     resolution: '720p' as const,
     fps: 60 as const,
     localStreamUrl: 'http://127.0.0.1:4200/stream',
+    isPaired: false,
+    pairedAt: null,
+    consoleName: 'Xbox Series / One',
   },
 };
 
@@ -730,6 +738,69 @@ export function App() {
 
   // Real Bluetooth Controller detection + customizable Hajb shortcut
   const gamepad = useGamepad(state.settings.controllerShieldCombo, handleToggleScreen);
+  const [liveStreamActive, setLiveStreamActive] = useState(false);
+  const [openConsoleSignal, setOpenConsoleSignal] = useState(0);
+  const [autoToast, setAutoToast] = useState<string | null>(null);
+  const prevGamepadConnRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showAutoToast = useCallback((msg: string) => {
+    setAutoToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setAutoToast(null);
+    }, 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Automatic readiness sync the instant a Bluetooth controller connects/disconnects
+  useEffect(() => {
+    const wasConnected = prevGamepadConnRef.current;
+    prevGamepadConnRef.current = gamepad.connected;
+
+    if (gamepad.connected && !wasConnected) {
+      const detectedPlatform =
+        gamepad.controllerType === 'xbox'
+          ? 'xbox'
+          : gamepad.controllerType === 'playstation'
+          ? 'playstation'
+          : null;
+
+      setState((prev) => {
+        const targetPlatform = detectedPlatform ?? prev.settings.activeConsole;
+        const shouldSwitchConsole =
+          detectedPlatform !== null &&
+          !prev.settings.remotePlayConfig[prev.settings.activeConsole].isPaired;
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            activeConsole: shouldSwitchConsole ? detectedPlatform : prev.settings.activeConsole,
+            remotePlaySetup: {
+              ...prev.settings.remotePlaySetup,
+              [targetPlatform]: {
+                ...prev.settings.remotePlaySetup[targetPlatform],
+                controllerPairedBluetooth: true,
+              },
+            },
+          },
+        };
+      });
+
+      showAutoToast(`${getControllerShortLabel(gamepad)} تلقائياً عبر البلوتوث — الجاهزية محدّثة.`);
+    } else if (!gamepad.connected && wasConnected) {
+      showAutoToast('تم فصل يد التحكم (بلوتوث).');
+    }
+  }, [gamepad, showAutoToast]);
 
   useEffect(() => {
     if (!screenHidden) return;
@@ -937,9 +1008,16 @@ export function App() {
             e.preventDefault();
             setActiveTab('live');
           }}
-          className="text-xl font-bold tracking-tight text-neutral-900 dark:text-white whitespace-nowrap shrink-0"
+          className="flex items-center gap-2.5 text-xl font-bold tracking-tight text-neutral-900 dark:text-white whitespace-nowrap shrink-0"
         >
-          يلا عربي
+          <span className="w-9 h-9 rounded-xl bg-[#0b0f0e] border border-neutral-800/80 overflow-hidden inline-flex items-center justify-center shrink-0">
+            <img
+              src="/assets/aistudio/app_icon_preview_b6c2c106.jpg"
+              alt="شعار يلا عربي"
+              className="w-full h-full object-cover scale-[1.68]"
+            />
+          </span>
+          <span>يلا عربي</span>
         </a>
 
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium" aria-label="التنقل الرئيسي">
@@ -962,11 +1040,12 @@ export function App() {
           })}
         </nav>
 
-        <div className="shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="header" />
           <button
             type="button"
             onClick={handleToggleScreen}
-            className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`min-h-[40px] px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               screenHidden
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 : 'bg-red-600 hover:bg-red-700 text-white'
@@ -990,6 +1069,8 @@ export function App() {
             onToggleScreen={handleToggleScreen}
             onSendSubtitleToTv={handleSendSubtitleToTv}
             onNavigateTab={(tab) => setActiveTab(tab)}
+            openConsoleSignal={openConsoleSignal}
+            onLiveStreamActiveChange={setLiveStreamActive}
           />
         )}
 
@@ -999,7 +1080,14 @@ export function App() {
             onUpdateSettings={(next) => setState((prev) => ({ ...prev, settings: next }))}
             pairedTv={pairedTv}
             gamepad={gamepad}
+            geminiConfigured={geminiConfigured}
+            liveStreamActive={liveStreamActive}
             onNavigateTab={(tab) => setActiveTab(tab)}
+            onOpenConsoleOnMain={() => {
+              setOpenConsoleSignal((n) => n + 1);
+              setActiveTab('live');
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
           />
         )}
 
@@ -1226,6 +1314,17 @@ export function App() {
           setActiveTab('tv');
         }}
       />
+
+      {autoToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 left-4 right-4 md:left-auto md:right-6 z-50 md:max-w-md flex items-center gap-2.5 px-4 py-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold shadow-xl border border-emerald-400/40"
+        >
+          <Gamepad2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{autoToast}</span>
+        </div>
+      )}
 
       <OfflineIndicator />
     </div>

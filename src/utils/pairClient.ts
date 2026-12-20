@@ -171,12 +171,27 @@ export class YallaArabiPairClient {
     this.shouldReconnect = false;
     this.clearTimers();
     if (this.ws) {
-      try {
-        this.ws.close();
-      } catch {
-        // Ignore close errors
-      }
+      const ws = this.ws;
       this.ws = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      if (ws.readyState === WebSocket.CONNECTING) {
+        ws.onopen = () => {
+          try {
+            ws.close(1000, 'Client disconnected');
+          } catch {
+            // Ignore close errors
+          }
+        };
+      } else if (ws.readyState === WebSocket.OPEN) {
+        ws.onopen = null;
+        try {
+          ws.close(1000, 'Client disconnected');
+        } catch {
+          // Ignore close errors
+        }
+      }
     }
   }
 }

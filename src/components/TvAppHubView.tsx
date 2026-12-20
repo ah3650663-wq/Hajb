@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Link2Off,
+  Package,
   QrCode,
   Shield,
   Terminal,
@@ -30,6 +31,7 @@ import {
 } from '../utils/tvInstallScripts';
 import { TvPairingView } from './TvPairingView';
 import { PWAInstallButton } from './PWAInstallButton';
+import { downloadAndroidApkProjectZip } from '../utils/androidApkBuilder';
 
 interface TvAppHubViewProps {
   pairedTv: PairedTvState;
@@ -290,6 +292,14 @@ export const TvAppHubView: React.FC<TvAppHubViewProps> = ({
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
+                onClick={() => void downloadAndroidApkProjectZip()}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+              >
+                <Package className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>تنزيل حزمة بناء APK (مع الأذونات)</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => navigator.clipboard?.writeText(`${receiverUrl}&overlay=1`)}
                 className="min-h-[38px] px-3.5 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-900 cursor-pointer"
               >
@@ -467,7 +477,7 @@ export const TvAppHubView: React.FC<TvAppHubViewProps> = ({
             </h2>
           </div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed max-w-2xl">
-            التثبيت كتطبيق PWA على أندرويد وآيفون (عبر Safari ← إضافة للشاشة الرئيسية) وملف APK الجانبي مجاني تماماً بدون رسوم. أما النشر الرسمي على Apple App Store فيتطلب 99$ سنوياً وGoogle Play 25$ مرة واحدة.
+            يثبّت «يلا عربي» فوراً ومجاناً كتطبيق مستقل (PWA) عبر Chrome على أندرويد أو Safari على آيفون بدون أي متجر أو رسوم. أما النشر الرسمي على Apple App Store فيتطلب 99$ سنوياً وGoogle Play 25$ مرة واحدة.
           </p>
         </div>
         <div className="shrink-0">

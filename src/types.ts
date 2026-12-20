@@ -124,6 +124,9 @@ export interface BuiltInRemotePlayConfig {
   resolution: '1080p' | '720p' | '540p';
   fps: 60 | 30;
   localStreamUrl: string;
+  isPaired?: boolean;
+  pairedAt?: string | null;
+  consoleName?: string;
 }
 
 export interface CustomGlossaryEntry {

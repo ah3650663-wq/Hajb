@@ -1,14 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   Gamepad2,
   Link2,
+  MonitorPlay,
   Shield,
   Terminal,
   Tv,
+  Unlink,
 } from 'lucide-react';
 import {
   BuiltInRemotePlayConfig,
@@ -19,7 +23,7 @@ import {
   RemotePlayChecklist,
 } from '../types';
 import { LANGUAGE_PACKS } from '../data/languagePacks';
-import { COMBO_LABELS, GamepadStatus } from '../hooks/useGamepad';
+import { COMBO_LABELS, GamepadStatus, getControllerShortLabel } from '../hooks/useGamepad';
 import {
   buildPsRemoteBridgeScript,
   buildPsRemoteConfigJson,
@@ -33,10 +37,13 @@ interface ReadinessHubViewProps {
   onUpdateSettings: (next: HajbSettings) => void;
   pairedTv: PairedTvState;
   gamepad: GamepadStatus;
+  geminiConfigured: boolean | null;
+  liveStreamActive: boolean;
   onNavigateTab: (tab: 'live' | 'packs' | 'tv' | 'shield') => void;
+  onOpenConsoleOnMain: () => void;
 }
 
-const REMOTE_PLAY_STEPS: Record<
+const REMOTE_PLAY_GUIDES: Record<
   ConsolePlatform,
   { key: keyof RemotePlayChecklist; title: string; hint: string }[]
 > = {
@@ -54,12 +61,12 @@ const REMOTE_PLAY_STEPS: Record<
     {
       key: 'controllerPairedBluetooth',
       title: 'ربط DualSense / DualShock عبر البلوتوث',
-      hint: 'اضغط Share + زر PS معاً حتى يومض الشريط ثم اقترن مباشرة بالهاتف أو الجهاز.',
+      hint: 'يتم اكتشافها تلقائياً هنا بمجرد اقترانها بالبلوتوث والضغط على أي زر.',
     },
     {
       key: 'subtitlesEnabledInGame',
       title: 'تفعيل Subtitles داخل اللعبة',
-      hint: 'من إعدادات العرض/الصوت داخل اللعبة ليقرأها التعريب الحي مباشرة فوق البث.',
+      hint: 'من إعدادات العرض/الصوت داخل اللعبة ليقرأها التعريب الحي مباشرة فوق الشاشة.',
     },
   ],
   xbox: [
@@ -76,7 +83,7 @@ const REMOTE_PLAY_STEPS: Record<
     {
       key: 'controllerPairedBluetooth',
       title: 'ربط Xbox Controller عبر البلوتوث',
-      hint: 'اضغط زر الاقتران العلوي حتى يومض الشعار ثم اقترن بالهاتف أو الجهاز.',
+      hint: 'يتم اكتشافها تلقائياً هنا بمجرد اقترانها بالبلوتوث والضغط على أي زر.',
     },
     {
       key: 'subtitlesEnabledInGame',
@@ -93,11 +100,15 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
   onUpdateSettings,
   pairedTv,
   gamepad,
+  geminiConfigured,
+  liveStreamActive,
   onNavigateTab,
+  onOpenConsoleOnMain,
 }) => {
   const activePlatform = settings.activeConsole;
   const checklist = settings.remotePlaySetup[activePlatform];
   const rpConfig = settings.remotePlayConfig[activePlatform];
+  const isConsolePaired = Boolean(rpConfig.isPaired);
 
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<{
@@ -106,12 +117,43 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
     isCloudServer?: boolean;
     message: string;
   } | null>(null);
+  const [showGuides, setShowGuides] = useState(false);
+  const [micPermission, setMicPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>(
+    'unknown'
+  );
+  const [onlineStatus, setOnlineStatus] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
-  const remoteStepsDone = Object.values(checklist).filter(Boolean).length;
-  const remoteReady =
-    Boolean(rpConfig.consoleIp.trim()) &&
-    (activePlatform === 'xbox' || rpConfig.pairingPin.trim().length === 8 || checklist.appInstalled) &&
-    checklist.remoteEnabledOnConsole;
+  // Automatic read-only browser capability & permission checks (never prompts user)
+  useEffect(() => {
+    const onOnline = () => setOnlineStatus(true);
+    const onOffline = () => setOnlineStatus(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    let active = true;
+    if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+      navigator.permissions
+        .query({ name: 'microphone' as PermissionName })
+        .then((status) => {
+          if (!active) return;
+          setMicPermission(status.state);
+          status.onchange = () => {
+            if (active) setMicPermission(status.state);
+          };
+        })
+        .catch(() => {
+          if (active) setMicPermission('unknown');
+        });
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const activePack =
     LANGUAGE_PACKS.find((p) => p.id === settings.activeDialect) ?? LANGUAGE_PACKS[0];
@@ -130,17 +172,57 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
     });
   };
 
-  const toggleChecklistItem = (key: keyof RemotePlayChecklist) => {
+  const handleLinkAndShowConsole = () => {
+    const ip = rpConfig.consoleIp.trim();
+    if (!ip) {
+      setProbeResult({
+        ok: false,
+        message: 'أدخل عنوان IP الخاص بجهاز PlayStation أو Xbox أولاً.',
+      });
+      return;
+    }
+    const defaultName =
+      activePlatform === 'playstation' ? 'PlayStation 5 / PS4' : 'Xbox Series / One';
     onUpdateSettings({
       ...settings,
+      remotePlayConfig: {
+        ...settings.remotePlayConfig,
+        [activePlatform]: {
+          ...rpConfig,
+          consoleIp: ip,
+          isPaired: true,
+          pairedAt: new Date().toISOString(),
+          consoleName: rpConfig.consoleName || defaultName,
+        },
+      },
       remotePlaySetup: {
         ...settings.remotePlaySetup,
         [activePlatform]: {
           ...checklist,
-          [key]: !checklist[key],
+          remoteEnabledOnConsole: true,
+          appInstalled:
+            activePlatform === 'xbox' || rpConfig.pairingPin.trim().length === 8
+              ? true
+              : checklist.appInstalled,
         },
       },
     });
+    onOpenConsoleOnMain();
+  };
+
+  const handleUnlinkConsole = () => {
+    onUpdateSettings({
+      ...settings,
+      remotePlayConfig: {
+        ...settings.remotePlayConfig,
+        [activePlatform]: {
+          ...rpConfig,
+          isPaired: false,
+          pairedAt: null,
+        },
+      },
+    });
+    setProbeResult(null);
   };
 
   const handleProbeConsole = async (e: React.FormEvent) => {
@@ -176,67 +258,97 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
           isCloudServer: data.isCloudServer,
           message: data.message || 'تم فحص بيانات الاتصال.',
         });
+        if (data.ok && data.reachable) {
+          updateRpConfig({
+            isPaired: true,
+            pairedAt: new Date().toISOString(),
+            consoleName:
+              activePlatform === 'playstation' ? 'PlayStation 5 / PS4' : 'Xbox Series / One',
+          });
+        }
       }
     } catch {
       setProbeResult({
         ok: false,
-        message: 'تعذر الاتصال بنقطة الفحص. يمكنك تنزيل الجسر المحلي مباشرة بالأسفل.',
+        message: 'تعذر الاتصال بنقطة الفحص. يمكنك الربط مباشرة وإظهار الشاشة بالأسفل.',
       });
     } finally {
       setProbing(false);
     }
   };
 
+  // Pure automatic live readiness rows — updated automatically with zero manual ticking
+  const platformLabel = activePlatform === 'playstation' ? 'PlayStation' : 'Xbox';
   const preflightItems = [
-    {
-      id: 'tv',
-      label: 'ربط التلفاز عبر QR',
-      ready: pairedTv.tvConnected,
-      detail: pairedTv.tvConnected
-        ? `شاشة التلفاز متصلة بالغرفة #${pairedTv.roomCode}`
-        : 'لم يتم مسح رمز QR من التلفاز بعد',
-      actionLabel: pairedTv.tvConnected ? 'إدارة' : 'ربط الآن',
-      onAction: () => onNavigateTab('tv'),
-    },
-    {
-      id: 'remote_play',
-      label:
-        activePlatform === 'playstation'
-          ? 'PlayStation Remote Play (داخلي — chiaki-ng)'
-          : 'Xbox Remote Play (داخلي — WebRTC)',
-      ready: remoteReady,
-      detail: `IP: ${rpConfig.consoleIp || 'غير محدد'} · مكتمل ${remoteStepsDone} من 4 خطوات`,
-      actionLabel: remoteReady ? 'جاهز' : 'إعداد بالأسفل',
-      onAction: () => {
-        document.getElementById('remote-play-card')?.scrollIntoView({ behavior: 'smooth' });
-      },
-    },
     {
       id: 'gamepad',
       label: 'يد التحكم (بلوتوث)',
-      ready: gamepad.connected || checklist.controllerPairedBluetooth,
+      ready: gamepad.connected,
+      badge: gamepad.connected ? 'متصلة تلقائياً' : 'غير متصلة',
       detail: gamepad.connected
-        ? `متصل فعلياً: ${gamepad.name.slice(0, 36)}`
-        : checklist.controllerPairedBluetooth
-        ? 'تم تأكيد الربط يدوياً — اضغط أي زر لاختبارها هنا'
-        : 'اضغط أي زر في اليد بعد اقترانها بالبلوتوث',
+        ? `${getControllerShortLabel(gamepad)} — جاهزة للألعاب واختصار «حجب».`
+        : 'اقترن باليد عبر البلوتوث واضغط أي زر وستظهر هنا تلقائياً فوراً.',
       actionLabel: 'اختبار',
       onAction: () => {
         document.getElementById('gamepad-card')?.scrollIntoView({ behavior: 'smooth' });
       },
     },
     {
-      id: 'pack',
-      label: 'حزمة اللهجة والترجمة',
-      ready: packReady,
-      detail: `النشطة: ${activePack.name}`,
-      actionLabel: 'تبديل',
+      id: 'console',
+      label: `شاشة ${platformLabel} في الرئيسية`,
+      ready: isConsolePaired || liveStreamActive,
+      badge: liveStreamActive
+        ? 'بث حي نشط'
+        : isConsolePaired
+        ? 'مربوط تلقائياً'
+        : 'بانتظار الربط',
+      detail: liveStreamActive
+        ? `بث ${platformLabel} يعرض الآن مباشرة داخل الشاشة الرئيسية.`
+        : isConsolePaired
+        ? `مربوط على ${rpConfig.consoleIp} (${rpConfig.resolution} · ${rpConfig.fps}fps) — افتح الرئيسية لعرض الشاشة.`
+        : 'أدخل عنوان IP بالأسفل واضغط «ربط وإظهار الشاشة» لتظهر في الشاشة الرئيسية.',
+      actionLabel: isConsolePaired || liveStreamActive ? 'عرض الشاشة' : 'ربط الآن',
+      onAction: () => {
+        if (isConsolePaired || liveStreamActive) {
+          onOpenConsoleOnMain();
+        } else {
+          document.getElementById('remote-play-card')?.scrollIntoView({ behavior: 'smooth' });
+        }
+      },
+    },
+    {
+      id: 'tv',
+      label: 'ربط التلفاز عبر QR',
+      ready: pairedTv.tvConnected,
+      badge: pairedTv.tvConnected ? 'متصل تلقائياً' : 'غير مربوط',
+      detail: pairedTv.tvConnected
+        ? `شاشة التلفاز متصلة بالغرفة #${pairedTv.roomCode} وتستقبل الترجمة مباشرة.`
+        : 'افتح شاشة التلفاز وامسح رمز QR ليتم الربط تلقائياً.',
+      actionLabel: pairedTv.tvConnected ? 'إدارة' : 'ربط الآن',
+      onAction: () => onNavigateTab('tv'),
+    },
+    {
+      id: 'engine',
+      label: 'محرك التعريب الحر وحزمة اللهجة',
+      ready: packReady && onlineStatus,
+      badge: !packReady
+        ? 'حزمة ناقصة'
+        : geminiConfigured
+        ? 'ذكاء + عصبي مجاني'
+        : onlineStatus
+        ? 'عصبي مجاني نشط'
+        : 'وضع محلي فقط',
+      detail: `اللهجة النشطة: ${activePack.name} · ${
+        onlineStatus ? 'الترجمة الفورية المجانية جاهزة.' : 'لا يوجد إنترنت — القاموس المحلي يعمل.'
+      }${micPermission === 'granted' ? ' · الميكروفون مفعّل.' : ''}`,
+      actionLabel: 'الحزم',
       onAction: () => onNavigateTab('packs'),
     },
     {
       id: 'shield',
       label: 'درع «حجب» الفوري',
       ready: true,
+      badge: 'جاهز تلقائياً',
       detail: `الغطاء: ${settings.coverMode === 'black' ? 'شاشة سوداء' : 'صورة 16:9'} · الاختصار: ${COMBO_LABELS[settings.controllerShieldCombo]}`,
       actionLabel: 'تخصيص',
       onAction: () => onNavigateTab('shield'),
@@ -250,22 +362,166 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900 dark:text-white">
-            الريموت الداخلي والجاهزية
+            الجاهزية التلقائية والربط
           </h1>
           <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
-            ربط مباشر مع PlayStation وXbox داخل «يلا عربي» بدون الحاجة لتطبيق Sony أو Xbox الخارجي.
+            تُحدّث جميع الحالات تلقائياً من التطبيق فور اتصال اليد بالبلوتوث أو ربط التلفاز أو {platformLabel}.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => onNavigateTab('live')}
+          onClick={onOpenConsoleOnMain}
           className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
         >
-          <span>افتح شاشة البث والتعريب</span>
+          <span>افتح شاشة {platformLabel} والتعريب</span>
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
+
+      {/* Automatic Live Readiness Summary (Zero manual checkboxes) */}
+      <section className="bg-white dark:bg-[#0c0c0e] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-neutral-200 dark:border-neutral-800">
+          <div className="flex items-center gap-2.5">
+            <Shield className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <div>
+              <h2 className="text-base font-semibold text-neutral-900 dark:text-white">
+                حالة الجاهزية الحية (تلقائي)
+              </h2>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                لا حاجة لتحديد المربعات يدوياً — التطبيق يكتشف كل اتصال لحظة بلحظة.
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
+            {readyCount} / {preflightItems.length} جاهز
+          </span>
+        </div>
+
+        <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+          {preflightItems.map((item) => (
+            <div
+              key={item.id}
+              className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                {item.ready ? (
+                  <CheckCircle2
+                    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <AlertCircle
+                    className="w-5 h-5 text-amber-500 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-neutral-900 dark:text-white">
+                      {item.label}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                        item.ready
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">{item.detail}</p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={item.onAction}
+                className="min-h-[38px] px-3.5 text-xs font-medium rounded-xl border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 shrink-0 cursor-pointer"
+              >
+                {item.actionLabel}
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Live Bluetooth Controller Auto-Detector & Shield Combo */}
+      <section
+        id="gamepad-card"
+        className="bg-white dark:bg-[#0c0c0e] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Gamepad2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-neutral-900 dark:text-white">
+              اكتشاف الكنترولر تلقائياً (بلوتوث)
+            </h2>
+          </div>
+          {gamepad.connected && (
+            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              {gamepad.connectedCount > 1 ? `${gamepad.connectedCount} أيدي متصلة` : 'متصلة الآن'}
+            </span>
+          )}
+        </div>
+
+        <div
+          className={`p-4 rounded-xl border space-y-2 transition-colors ${
+            gamepad.connected
+              ? 'bg-emerald-500/10 border-emerald-500/30'
+              : 'bg-neutral-50 dark:bg-[#070708] border-neutral-200 dark:border-neutral-800'
+          }`}
+        >
+          <div className="text-sm font-semibold text-neutral-900 dark:text-white">
+            {gamepad.connected
+              ? `${getControllerShortLabel(gamepad)} تلقائياً بنجاح`
+              : 'في انتظار اتصال يد التحكم عبر البلوتوث...'}
+          </div>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
+            {gamepad.connected
+              ? gamepad.name
+              : 'اقترن بيد PlayStation أو Xbox بالبلوتوث ثم اضغط أي زر — سيظهر الاتصال هنا وتُحدّث الجاهزية تلقائياً فوراً.'}
+          </p>
+          {gamepad.connected && (
+            <div className="pt-2 text-xs text-emerald-700 dark:text-emerald-300 tabular-nums">
+              الأزرار المضغوطة حالياً:{' '}
+              {gamepad.pressedButtons.length > 0
+                ? gamepad.pressedButtons.map((b) => `#${b}`).join(' · ')
+                : 'اضغط أي زر للتجربة'}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
+          <h3 className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+            اختصار «حجب فوري» من الكنترولر
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {COMBO_OPTIONS.map((combo) => (
+              <label
+                key={combo}
+                className={`flex items-center gap-2.5 p-3 rounded-xl border text-xs cursor-pointer ${
+                  settings.controllerShieldCombo === combo
+                    ? 'bg-neutral-900 dark:bg-white border-neutral-900 dark:border-white text-white dark:text-neutral-950 font-semibold'
+                    : 'bg-neutral-50 dark:bg-[#070708] border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="controller-combo"
+                  checked={settings.controllerShieldCombo === combo}
+                  onChange={() =>
+                    onUpdateSettings({ ...settings, controllerShieldCombo: combo })
+                  }
+                  className="accent-emerald-600"
+                />
+                <span>{COMBO_LABELS[combo]}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* Built-in Remote Play Direct Connection Engine */}
       <section
@@ -277,10 +533,10 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
             <Link2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             <div>
               <h2 className="text-base font-semibold text-neutral-900 dark:text-white">
-                محرك Remote Play المدمج (مجاني ومفتوح المصدر)
+                ربط {platformLabel} المباشر (Remote Play داخلي)
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                بدون فتح تطبيق سوني أو إكس بوكس — ربط مباشر عبر chiaki-ng لبلايستيشن وGreenlight WebRTC لإكس بوكس.
+                بعد الربط ستظهر شاشة {platformLabel} مباشرة في الشاشة الرئيسية بدون تطبيق خارجي.
               </p>
             </div>
           </div>
@@ -399,12 +655,39 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
             <button
               type="submit"
               disabled={probing}
-              className="w-full min-h-[42px] px-4 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white cursor-pointer"
+              className="w-full min-h-[42px] px-4 text-xs font-semibold rounded-xl border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-60 text-neutral-900 dark:text-white cursor-pointer"
             >
-              {probing ? 'جاري الفحص...' : 'فحص الاتصال المباشر'}
+              {probing ? 'جاري الفحص...' : 'فحص الشبكة'}
             </button>
           </div>
         </form>
+
+        {/* Primary Action: Link & show PlayStation/Xbox screen on Main Screen */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleLinkAndShowConsole}
+            className="min-h-[44px] inline-flex items-center gap-2 px-5 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+          >
+            <MonitorPlay className="w-4 h-4" aria-hidden="true" />
+            <span>
+              {isConsolePaired
+                ? `عرض شاشة ${platformLabel} في الرئيسية الآن`
+                : `ربط وإظهار شاشة ${platformLabel} في الرئيسية`}
+            </span>
+          </button>
+
+          {isConsolePaired && (
+            <button
+              type="button"
+              onClick={handleUnlinkConsole}
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-4 text-xs font-medium rounded-xl border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+            >
+              <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>إلغاء ربط {platformLabel}</span>
+            </button>
+          )}
+        </div>
 
         {/* Optional PSN Account ID & Local Stream URL */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -457,7 +740,7 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
         {/* Download Free Open-Source Companion Scripts */}
         <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3">
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed max-w-2xl">
-            <strong>معلومة تقنية صريحة:</strong> متصفح الويب وحده لا يملك صلاحية فتح حزم UDP لبروتوكول PlayStation (Takion) مباشرة من السحابة؛ لذلك يعمل الجسر الحر المفتوح المصدر داخل نفس شبكة الواي فاي ويُدخل البث مباشرة داخل «يلا عربي» بدون أي تطبيق خارجي مدفوع أو رسمي.
+            <strong>معلومة تقنية صريحة:</strong> متصفح الويب لا يملك صلاحية فتح حزم UDP لبروتوكول PlayStation (Takion) مباشرة من السحابة؛ لذلك يعمل الجسر الحر المفتوح المصدر داخل نفس شبكة الواي فاي ويُدخل البث مباشرة داخل شاشة «يلا عربي» الرئيسية بدون أي تطبيق خارجي.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -513,175 +796,44 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
         </div>
       </section>
 
-      {/* Pre-Flight Readiness Summary */}
-      <section className="bg-white dark:bg-[#0c0c0e] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-neutral-200 dark:border-neutral-800">
-          <div className="flex items-center gap-2.5">
-            <Shield className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-neutral-900 dark:text-white">
-              فحص الجاهزية قبل البدء
-            </h2>
-          </div>
-          <span className="text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-            {readyCount} / {preflightItems.length} جاهز
-          </span>
-        </div>
-
-        <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
-          {preflightItems.map((item) => (
-            <div
-              key={item.id}
-              className="py-3.5 flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="flex items-start gap-3 min-w-0">
-                {item.ready ? (
-                  <CheckCircle2
-                    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <AlertCircle
-                    className="w-5 h-5 text-amber-500 shrink-0 mt-0.5"
-                    aria-hidden="true"
-                  />
-                )}
-                <div className="space-y-0.5 min-w-0">
-                  <div className="text-sm font-medium text-neutral-900 dark:text-white">
-                    {item.label}
-                  </div>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    {item.detail}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={item.onAction}
-                className="min-h-[38px] px-3.5 text-xs font-medium rounded-xl border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 shrink-0 cursor-pointer"
-              >
-                {item.actionLabel}
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        {/* Internal Setup Checklist */}
-        <section className="bg-white dark:bg-[#0c0c0e] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Tv className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-neutral-900 dark:text-white">
-              خطوات الربط الداخلي ({activePlatform === 'playstation' ? 'PlayStation' : 'Xbox'})
-            </h2>
-          </div>
-
-          <div className="space-y-2.5">
-            {REMOTE_PLAY_STEPS[activePlatform].map((step) => {
-              const checked = checklist[step.key];
-              return (
-                <label
-                  key={step.key}
-                  className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
-                    checked
-                      ? 'bg-emerald-500/10 border-emerald-500/30'
-                      : 'bg-neutral-50 dark:bg-[#070708] border-neutral-200 dark:border-neutral-800'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleChecklistItem(step.key)}
-                    className="mt-1 w-4 h-4 accent-emerald-600 shrink-0"
-                  />
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-semibold text-neutral-900 dark:text-white">
-                      {step.title}
-                    </div>
-                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                      {step.hint}
-                    </p>
-                  </div>
-                </label>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Live Bluetooth Controller Detector & Shield Combo */}
-        <section
-          id="gamepad-card"
-          className="bg-white dark:bg-[#0c0c0e] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-6 space-y-4"
+      {/* Collapsible Setup Instructions (Reference Only — No manual ticking required) */}
+      <section className="bg-white dark:bg-[#0c0c0e] border border-neutral-200 dark:border-neutral-800 rounded-2xl overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowGuides((v) => !v)}
+          className="w-full px-5 py-4 flex items-center justify-between text-right cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-900/40 transition-colors"
         >
           <div className="flex items-center gap-2">
-            <Gamepad2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-neutral-900 dark:text-white">
-              اختبار الكنترولر (بلوتوث)
-            </h2>
+            <Tv className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <span className="text-sm font-semibold text-neutral-900 dark:text-white">
+              إرشادات التجهيز داخل جهاز {platformLabel} (مرجع اختياري)
+            </span>
           </div>
+          {showGuides ? (
+            <ChevronUp className="w-4 h-4 text-neutral-500" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-neutral-500" aria-hidden="true" />
+          )}
+        </button>
 
-          <div
-            className={`p-4 rounded-xl border space-y-2 ${
-              gamepad.connected
-                ? 'bg-emerald-500/10 border-emerald-500/30'
-                : 'bg-neutral-50 dark:bg-[#070708] border-neutral-200 dark:border-neutral-800'
-            }`}
-          >
-            <div className="text-sm font-semibold text-neutral-900 dark:text-white">
-              {gamepad.connected
-                ? gamepad.controllerType === 'playstation'
-                  ? 'تم اكتشاف يد PlayStation بنجاح'
-                  : gamepad.controllerType === 'xbox'
-                  ? 'تم اكتشاف يد Xbox بنجاح'
-                  : 'تم اكتشاف يد تحكم بنجاح'
-                : 'في انتظار الضغط على أي زر في يد التحكم...'}
-            </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
-              {gamepad.connected
-                ? gamepad.name
-                : 'وصّل يد البلايستيشن أو الإكس بوكس ببلوتوث الجوال/الجهاز ثم اضغط أي زر ليقرأها المتصفح مباشرة.'}
-            </p>
-            {gamepad.connected && (
-              <div className="pt-2 text-xs text-emerald-700 dark:text-emerald-300 tabular-nums">
-                الأزرار المضغوطة حالياً:{' '}
-                {gamepad.pressedButtons.length > 0
-                  ? gamepad.pressedButtons.map((b) => `#${b}`).join(' · ')
-                  : 'لا يوجد'}
+        {showGuides && (
+          <div className="px-5 pb-5 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-neutral-200 dark:border-neutral-800 pt-4">
+            {REMOTE_PLAY_GUIDES[activePlatform].map((step, idx) => (
+              <div
+                key={step.key}
+                className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#070708] space-y-1"
+              >
+                <div className="text-xs font-semibold text-neutral-900 dark:text-white">
+                  {idx + 1}. {step.title}
+                </div>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                  {step.hint}
+                </p>
               </div>
-            )}
+            ))}
           </div>
-
-          <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
-            <h3 className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-              اختصار «حجب فوري» من الكنترولر
-            </h3>
-            <div className="space-y-1.5">
-              {COMBO_OPTIONS.map((combo) => (
-                <label
-                  key={combo}
-                  className={`flex items-center gap-2.5 p-3 rounded-xl border text-xs cursor-pointer ${
-                    settings.controllerShieldCombo === combo
-                      ? 'bg-neutral-900 dark:bg-white border-neutral-900 dark:border-white text-white dark:text-neutral-950 font-semibold'
-                      : 'bg-neutral-50 dark:bg-[#070708] border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="controller-combo"
-                    checked={settings.controllerShieldCombo === combo}
-                    onChange={() =>
-                      onUpdateSettings({ ...settings, controllerShieldCombo: combo })
-                    }
-                    className="accent-emerald-600"
-                  />
-                  <span>{COMBO_LABELS[combo]}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        </section>
-      </div>
+        )}
+      </section>
     </div>
   );
 };

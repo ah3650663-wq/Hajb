@@ -54,6 +54,8 @@ interface LiveTranslatorViewProps {
   onToggleScreen: () => void;
   onSendSubtitleToTv: (payload: SyncedSubtitlePayload | null) => void;
   onNavigateTab: (tab: 'setup' | 'packs' | 'tv' | 'shield') => void;
+  openConsoleSignal?: number;
+  onLiveStreamActiveChange?: (active: boolean) => void;
 }
 
 const FILTER_OPTIONS: { id: ProfanityFilterMode; label: string }[] = [
@@ -72,11 +74,23 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
   onToggleScreen,
   onSendSubtitleToTv,
   onNavigateTab,
+  openConsoleSignal = 0,
+  onLiveStreamActiveChange,
 }) => {
-  const [captureMode, setCaptureMode] = useState<CaptureSourceMode>('demo');
+  const activeConsoleConfig = settings.remotePlayConfig[settings.activeConsole];
+  const isConsolePaired = Boolean(activeConsoleConfig.isPaired);
+  const platformLabel = settings.activeConsole === 'playstation' ? 'PlayStation' : 'Xbox';
+  const [captureMode, setCaptureMode] = useState<CaptureSourceMode>(() =>
+    activeConsoleConfig.isPaired ? 'bridge' : 'demo'
+  );
+  const [bridgeConnected, setBridgeConnected] = useState(false);
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
-  const [ocrStatus, setOcrStatus] = useState('جاهز لبدء القراءة من الشاشة أو المعاينة.');
+  const [ocrStatus, setOcrStatus] = useState(() =>
+    activeConsoleConfig.isPaired
+      ? `تم ربط ${platformLabel} (${activeConsoleConfig.consoleIp}) — الشاشة معروضة بالأسفل.`
+      : 'جاهز لبدء القراءة من الشاشة أو المعاينة.'
+  );
   const [demoIndex, setDemoIndex] = useState(0);
   const [customInput, setCustomInput] = useState('');
   const [translatingInput, setTranslatingInput] = useState(false);
@@ -457,10 +471,37 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
   const [bridgeAttempted, setBridgeAttempted] = useState(false);
 
   const activeBridgeUrl =
-    settings.remotePlayConfig[settings.activeConsole].localStreamUrl.trim() ||
+    activeConsoleConfig.localStreamUrl.trim() ||
     (settings.activeConsole === 'playstation'
       ? 'http://127.0.0.1:4100/stream'
       : 'http://127.0.0.1:4200/stream');
+
+  const lastHandledSignalRef = useRef(0);
+
+  // Switch straight to PlayStation/Xbox screen stage when user links console from ReadinessHub
+  useEffect(() => {
+    if (openConsoleSignal > lastHandledSignalRef.current) {
+      lastHandledSignalRef.current = openConsoleSignal;
+      setBridgeError(false);
+      setBridgeAttempted(false);
+      setBridgeConnected(false);
+      setCaptureMode('bridge');
+      setOcrStatus(
+        isConsolePaired
+          ? `شاشة ${platformLabel} (${activeConsoleConfig.consoleIp}) جاهزة — اختر مصدر الصورة أو شغّل البث المحلي.`
+          : `أدخل إعدادات ${platformLabel} أو التقط نافذة Remote Play مباشرة.`
+      );
+    }
+  }, [activeConsoleConfig.consoleIp, isConsolePaired, openConsoleSignal, platformLabel]);
+
+  // Automatically report live video stream state upward to ReadinessHubView
+  useEffect(() => {
+    const active =
+      captureMode === 'screen' ||
+      captureMode === 'camera' ||
+      (captureMode === 'bridge' && bridgeConnected);
+    onLiveStreamActiveChange?.(active);
+  }, [bridgeConnected, captureMode, onLiveStreamActiveChange]);
 
   const startBridgeCapture = () => {
     setOcrRunning(false);
@@ -468,15 +509,17 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
     resetOcrFrameCache();
     setBridgeError(false);
     setBridgeAttempted(false);
+    setBridgeConnected(false);
     setCaptureMode('bridge');
     setOcrStatus(
-      `بث Remote Play الداخلي جاهز للربط على ${activeBridgeUrl}. اضغط «اتصال بالبث المحلي» بعد تشغيل الجسر.`
+      `شاشة ${platformLabel} جاهزة للربط على ${activeBridgeUrl}. اضغط «تشغيل البث المحلي» أو «عرض شاشة ${platformLabel}».`
     );
   };
 
   const switchToDemo = () => {
     setOcrRunning(false);
     setBridgeError(false);
+    setBridgeConnected(false);
     stopMediaStream();
     resetOcrFrameCache();
     setCaptureMode('demo');
@@ -588,6 +631,25 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
             type="button"
             onClick={() => onNavigateTab('setup')}
             className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-colors cursor-pointer ${
+              isConsolePaired || bridgeConnected
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-white dark:bg-[#0c0c0e] border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
+            }`}
+          >
+            <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              {bridgeConnected
+                ? `${platformLabel} يبث الآن`
+                : isConsolePaired
+                ? `${platformLabel} مربوط`
+                : `ربط ${platformLabel}`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('setup')}
+            className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-colors cursor-pointer ${
               gamepad.connected
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                 : 'bg-white dark:bg-[#0c0c0e] border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
@@ -597,11 +659,11 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
             <span>
               {gamepad.connected
                 ? gamepad.controllerType === 'playstation'
-                  ? 'DualSense / PS جاهز'
+                  ? 'يد PlayStation متصلة'
                   : gamepad.controllerType === 'xbox'
-                  ? 'Xbox Controller جاهز'
+                  ? 'يد Xbox متصلة'
                   : 'يد تحكم متصلة'
-                : 'تحقق من الجاهزية'}
+                : 'بانتظار اليد (بلوتوث)'}
             </span>
           </button>
         </div>
@@ -635,7 +697,7 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
                 }`}
               >
                 <Radio className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>بث داخلي</span>
+                <span>شاشة {platformLabel}</span>
               </button>
               <button
                 type="button"
@@ -714,7 +776,13 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
           </div>
 
           {/* 16:9 Stage with Adjustable OCR ROI Overlay + Live Hajb Preview */}
-          <div className="relative aspect-video bg-[#050506] overflow-hidden">
+          <div
+            className={`relative bg-[#050506] overflow-hidden ${
+              captureMode === 'bridge' && (!bridgeAttempted || bridgeError) && !screenHidden
+                ? 'min-h-[320px] sm:min-h-0 sm:aspect-video'
+                : 'aspect-video'
+            }`}
+          >
             {captureMode === 'demo' ? (
               <canvas
                 ref={demoCanvasRef}
@@ -723,37 +791,92 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
               />
             ) : captureMode === 'bridge' ? (
               !bridgeAttempted || bridgeError ? (
-                <div className="w-full h-full flex flex-col items-center justify-center gap-3 p-6 text-center">
-                  <Radio className="w-8 h-8 text-emerald-400" aria-hidden="true" />
-                  <p className="text-sm font-semibold text-white">
-                    {bridgeError
-                      ? 'تعذر العثور على بث محلي نشط حالياً'
-                      : `بث Remote Play الداخلي (${settings.activeConsole === 'playstation' ? 'chiaki-ng' : 'Greenlight WebRTC'})`}
-                  </p>
-                  <p className="text-xs text-neutral-400 max-w-md leading-relaxed">
-                    {bridgeError
-                      ? `تأكد من تشغيل الجسر المحلي على ${activeBridgeUrl} ثم أعد المحاولة.`
-                      : 'شغّل الجسر المجاني المفتوح المصدر على نفس شبكة الواي فاي لتدخل صورة PlayStation أو Xbox مباشرة داخل «يلا عربي» بدون أي تطبيق خارجي.'}
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBridgeError(false);
-                        setBridgeAttempted(true);
-                        setOcrStatus(`جاري محاولة الاتصال بـ ${activeBridgeUrl}...`);
-                      }}
-                      className="min-h-[38px] px-4 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                <div className="relative w-full min-h-[320px] sm:min-h-0 sm:h-full flex flex-col justify-between gap-4 bg-gradient-to-b from-[#070b14] via-[#0a0f18] to-[#050506] p-4 sm:p-6">
+                  {/* Authentic top HUD bar inside the PlayStation / Xbox screen */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/70 border border-white/10 text-white">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          isConsolePaired ? 'bg-emerald-400' : 'bg-amber-400'
+                        }`}
+                      />
+                      <span className="font-bold">
+                        {activeConsoleConfig.consoleName || `${platformLabel} Remote Play`}
+                      </span>
+                      <span className="text-neutral-400 tabular-nums" dir="ltr">
+                        {activeConsoleConfig.consoleIp} · {activeConsoleConfig.resolution} ·{' '}
+                        {activeConsoleConfig.fps}fps
+                      </span>
+                    </div>
+
+                    <div
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border ${
+                        gamepad.connected
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                          : 'bg-black/70 border-white/10 text-neutral-300'
+                      }`}
                     >
-                      {bridgeError ? 'إعادة المحاولة' : 'اتصال بالبث المحلي'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigateTab('setup')}
-                      className="min-h-[38px] px-4 text-xs font-medium rounded-xl border border-neutral-700 text-neutral-200 cursor-pointer"
-                    >
-                      إعداد الجسر وتنزيله
-                    </button>
+                      <Gamepad2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {gamepad.connected
+                          ? `${gamepad.controllerType === 'playstation' ? 'DualSense' : gamepad.controllerType === 'xbox' ? 'Xbox Pad' : 'كنترولر'} متصل تلقائياً`
+                          : 'بانتظار اليد بلوتوث'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Center real-state message + 1-click live video input buttons */}
+                  <div className="flex flex-col items-center justify-center gap-2.5 text-center my-auto px-2">
+                    <p className="text-sm sm:text-base font-bold text-white">
+                      {bridgeError
+                        ? `تعذر التقاط إشارة الفيديو من ${activeBridgeUrl}`
+                        : isConsolePaired
+                        ? `تم ربط ${platformLabel} — اختر عرض الصورة الحية الآن`
+                        : `شاشة ${platformLabel} المباشرة`}
+                    </p>
+                    <p className="text-[11px] sm:text-xs text-neutral-300/90 max-w-lg leading-relaxed">
+                      {bridgeError
+                        ? `شغّل جسر ${settings.activeConsole === 'playstation' ? 'chiaki-ng' : 'Greenlight WebRTC'} المحلي ثم أعد المحاولة، أو اعرض نافذة PlayStation/HDMI مباشرة.`
+                        : `لتظهر صورة اللعبة الحية هنا، شغّل البث المحلي (${settings.activeConsole === 'playstation' ? 'chiaki-ng' : 'Greenlight'}) أو شارك نافذة Remote Play / HDMI مباشرة.`}
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBridgeError(false);
+                          setBridgeConnected(false);
+                          setBridgeAttempted(true);
+                          setOcrStatus(`جاري الاتصال بـ ${activeBridgeUrl}...`);
+                        }}
+                        className="min-h-[38px] px-4 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                      >
+                        {bridgeError ? 'إعادة الاتصال بالبث' : 'تشغيل البث المحلي'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={startScreenCapture}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white cursor-pointer"
+                      >
+                        <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>مشاركة شاشة {platformLabel} / HDMI</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('setup')}
+                        className="min-h-[38px] px-3.5 text-xs font-medium rounded-xl border border-neutral-700 text-neutral-200 hover:bg-white/5 cursor-pointer"
+                      >
+                        إعدادات الربط والجسر
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live Arabic subtitle overlay rendered directly inside the PlayStation/Xbox screen */}
+                  <div className="flex justify-center pb-1">
+                    <div className="max-w-2xl px-4 py-2 rounded-xl bg-black/80 border border-white/10 text-center">
+                      <p className="text-sm sm:text-base font-bold text-white leading-snug">
+                        {liveLine.filteredArabic}
+                      </p>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -766,12 +889,14 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
                   crossOrigin="anonymous"
                   onError={() => {
                     setBridgeError(true);
+                    setBridgeConnected(false);
                     setOcrStatus('لم يتم العثور على بث محلي نشط على الرابط المحدد.');
                   }}
                   onCanPlay={() => {
                     setBridgeError(false);
+                    setBridgeConnected(true);
                     setOcrRunning(true);
-                    setOcrStatus('تم الاتصال ببث Remote Play الداخلي — القراءة المحلية نشطة.');
+                    setOcrStatus(`تم عرض شاشة ${platformLabel} الحية — التعريب والقراءة نشطان.`);
                   }}
                   className="w-full h-full object-contain bg-black"
                 />
@@ -785,8 +910,22 @@ export const LiveTranslatorView: React.FC<LiveTranslatorViewProps> = ({
               />
             )}
 
-            {/* ROI Box Overlay */}
-            {!screenHidden && (
+            {/* Live Arabic subtitle overlay on real active video stream */}
+            {!screenHidden &&
+              (captureMode === 'screen' ||
+                captureMode === 'camera' ||
+                (captureMode === 'bridge' && bridgeConnected)) && (
+                <div className="pointer-events-none absolute inset-x-4 bottom-4 flex justify-center">
+                  <div className="max-w-3xl px-5 py-2.5 rounded-xl bg-black/80 backdrop-blur-sm border border-white/10 text-center">
+                    <p className="text-base sm:text-2xl font-extrabold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+                      {liveLine.filteredArabic}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+            {/* ROI Box Overlay (shown on demo or active live video, not over paired placeholder controls) */}
+            {!screenHidden && (captureMode !== 'bridge' || bridgeConnected) && (
               <div
                 style={{
                   top: `${settings.roiTopPercent}%`,

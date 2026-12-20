@@ -5,7 +5,6 @@ import {
   Maximize2,
   Minimize2,
   Smartphone,
-  Tv,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -248,7 +247,13 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
         <>
           <header className="px-6 sm:px-10 py-5 flex items-center justify-between gap-4 border-b border-neutral-900 bg-[#050506]">
             <div className="flex items-center gap-3">
-              <Tv className="w-6 h-6 text-emerald-400" aria-hidden="true" />
+              <span className="w-10 h-10 rounded-xl bg-[#0b0f0e] border border-neutral-800 overflow-hidden inline-flex items-center justify-center shrink-0">
+                <img
+                  src="/assets/aistudio/app_icon_preview_b6c2c106.jpg"
+                  alt="شعار يلا عربي"
+                  className="w-full h-full object-cover scale-[1.68]"
+                />
+              </span>
               <div>
                 <h1 className="text-lg font-bold tracking-tight text-white">
                   يلا عربي — شاشة التلفاز
