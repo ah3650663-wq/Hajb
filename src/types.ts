@@ -106,7 +106,7 @@ export interface SubtitleLine {
   detectedCategories: ProfanityCategory[];
   timestamp: string;
   dialect?: DialectId;
-  translationSource?: 'gemini' | 'free_neural' | 'local' | 'ocr_local' | 'cache';
+  translationSource?: 'ai' | 'gemini' | 'free_neural' | 'local' | 'ocr_local' | 'cache';
 }
 
 export interface RemotePlayChecklist {

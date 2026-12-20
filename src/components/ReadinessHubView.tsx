@@ -37,7 +37,7 @@ interface ReadinessHubViewProps {
   onUpdateSettings: (next: HajbSettings) => void;
   pairedTv: PairedTvState;
   gamepad: GamepadStatus;
-  geminiConfigured: boolean | null;
+  aiConfigured: boolean | null;
   liveStreamActive: boolean;
   onNavigateTab: (tab: 'live' | 'packs' | 'tv' | 'shield') => void;
   onOpenConsoleOnMain: () => void;
@@ -100,7 +100,7 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
   onUpdateSettings,
   pairedTv,
   gamepad,
-  geminiConfigured,
+  aiConfigured,
   liveStreamActive,
   onNavigateTab,
   onOpenConsoleOnMain,
@@ -333,7 +333,7 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
       ready: packReady && onlineStatus,
       badge: !packReady
         ? 'حزمة ناقصة'
-        : geminiConfigured
+        : aiConfigured
         ? 'ذكاء + عصبي مجاني'
         : onlineStatus
         ? 'عصبي مجاني نشط'

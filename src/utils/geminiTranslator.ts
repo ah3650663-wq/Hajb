@@ -1,9 +1,10 @@
 import { DialectId, ProfanityCategory, ProfanityFilterMode } from '../types';
 
-export interface GeminiTranslationResponse {
+export interface AiTranslationResponse {
   translatedArabic: string;
   replacedCount: number;
   detectedCategories: ProfanityCategory[];
+  provider: 'groq' | 'gemini';
   model: string;
 }
 
@@ -37,13 +38,13 @@ export async function translateWithFreeNeural(
   };
 }
 
-export async function translateWithGemini(params: {
+export async function translateWithAi(params: {
   text: string;
   mode: ProfanityFilterMode;
   dialect?: DialectId;
   customReplacements: string[];
   customBlockedWords: string[];
-}): Promise<GeminiTranslationResponse> {
+}): Promise<AiTranslationResponse> {
   const response = await fetch('/api/translate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -51,12 +52,12 @@ export async function translateWithGemini(params: {
   });
 
   const payload = (await response.json().catch(() => ({}))) as Partial<
-    GeminiTranslationResponse & { error?: string }
+    AiTranslationResponse & { error?: string }
   >;
 
   if (!response.ok || !payload.translatedArabic) {
     throw new Error(
-      payload.error || 'تعذر الحصول على ترجمة من Gemini في الوقت الحالي.'
+      payload.error || 'تعذر الحصول على ترجمة بالذكاء الاصطناعي في الوقت الحالي.'
     );
   }
 
@@ -66,6 +67,7 @@ export async function translateWithGemini(params: {
     detectedCategories: Array.isArray(payload.detectedCategories)
       ? payload.detectedCategories
       : [],
-    model: payload.model || 'gemini-4-hydrogen',
+    provider: payload.provider === 'gemini' ? 'gemini' : 'groq',
+    model: payload.model || 'llama-3.3-70b-versatile',
   };
 }

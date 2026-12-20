@@ -677,6 +677,50 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+async function callGroq(
+  apiKey: string,
+  model: string,
+  text: string,
+  systemInstruction: string
+): Promise<{ outputText: string; model: string }> {
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        {
+          role: 'system',
+          content: `${systemInstruction}\nReturn only a JSON object with translatedArabic, replacedCount, and detectedCategories.`,
+        },
+        { role: 'user', content: `Translate this game dialogue line:\n"${text}"` },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.2,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | {
+        error?: { message?: string };
+        choices?: Array<{ message?: { content?: string | null } }>;
+      }
+    | null;
+
+  if (!response.ok) {
+    throw new Error(payload?.error?.message || `Groq request failed (${response.status}).`);
+  }
+
+  const outputText = payload?.choices?.[0]?.message?.content?.trim();
+  if (!outputText) {
+    throw new Error('Groq returned an empty translation.');
+  }
+  return { outputText, model };
+}
+
 function buildSystemInstruction(
   mode: ProfanityMode,
   dialect: DialectId,
@@ -777,11 +821,19 @@ async function startServer() {
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
+    const groqConfigured = Boolean(process.env.GROQ_API_KEY?.trim());
+    const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
     res.json({
       ok: true,
       service: 'yalla-arabi',
-      geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      model: 'gemini-4-hydrogen',
+      aiConfigured: groqConfigured || geminiConfigured,
+      groqConfigured,
+      geminiConfigured,
+      model: groqConfigured
+        ? process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile'
+        : geminiConfigured
+        ? 'gemini-4-hydrogen'
+        : null,
       lanInterfaces: getPrivateLanInterfaces(),
       activePairRooms: pairRooms.size,
     });
@@ -1100,11 +1152,13 @@ async function startServer() {
       return;
     }
 
-    const ai = getGeminiClient();
-    if (!ai) {
+    const groqApiKey = process.env.GROQ_API_KEY?.trim();
+    const groqModel = process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile';
+    const gemini = getGeminiClient();
+    if (!groqApiKey && !gemini) {
       res.status(503).json({
         error:
-          'ميزة الترجمة عبر Gemini تحتاج تفعيل مفتاح Gemini في Settings > Secrets، أو استخدم حزمة الترجمة المحلية المجانية.',
+          'الترجمة بالذكاء الاصطناعي غير مفعّلة؛ أضف GROQ_API_KEY أو GEMINI_API_KEY إلى أسرار الخادم.',
       });
       return;
     }
@@ -1127,13 +1181,43 @@ async function startServer() {
         customReplacements,
         customBlockedWords
       );
-      const interaction = await callGeminiWithRetry(ai, text, systemInstruction);
-      const rawJson = interaction.output_text?.trim() || '{}';
-      const parsed = JSON.parse(rawJson) as {
+      type ParsedTranslation = {
         translatedArabic?: string;
         replacedCount?: number;
         detectedCategories?: string[];
       };
+      let parsed: ParsedTranslation | null = null;
+      let provider: 'groq' | 'gemini' = 'groq';
+      let model = groqModel;
+      let groqError: unknown;
+
+      if (groqApiKey) {
+        try {
+          const result = await callGroq(groqApiKey, groqModel, text, systemInstruction);
+          parsed = JSON.parse(result.outputText) as ParsedTranslation;
+          if (typeof parsed.translatedArabic !== 'string' || !parsed.translatedArabic.trim()) {
+            throw new Error('Groq returned no translated text.');
+          }
+        } catch (err) {
+          groqError = err;
+          parsed = null;
+        }
+      }
+
+      if (!parsed && gemini) {
+        provider = 'gemini';
+        model = 'gemini-4-hydrogen';
+        const interaction = await callGeminiWithRetry(gemini, text, systemInstruction);
+        const rawJson = interaction.output_text?.trim() || '';
+        parsed = JSON.parse(rawJson) as ParsedTranslation;
+        if (typeof parsed.translatedArabic !== 'string' || !parsed.translatedArabic.trim()) {
+          throw new Error('Gemini returned no translated text.');
+        }
+      }
+
+      if (!parsed) {
+        throw groqError || new Error('No configured translation provider returned a result.');
+      }
 
       const translatedArabic =
         typeof parsed.translatedArabic === 'string' && parsed.translatedArabic.trim()
@@ -1141,7 +1225,7 @@ async function startServer() {
           : '';
 
       if (!translatedArabic) {
-        res.status(502).json({ error: 'لم يُرجع Gemini ترجمة صالحة لهذه الجملة.' });
+        res.status(502).json({ error: 'لم يُرجع محرك الترجمة ترجمة صالحة لهذه الجملة.' });
         return;
       }
 
@@ -1164,25 +1248,19 @@ async function startServer() {
         replacedCount,
         detectedCategories,
         dialect,
-        model: 'gemini-4-hydrogen',
+        provider,
+        model,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (/API_KEY_INVALID|PERMISSION_DENIED|403|401/i.test(msg)) {
-        res.status(403).json({
-          error:
-            'تعذر التحقق من صلاحية مفتاح Gemini. تأكد من المفتاح في Settings > Secrets.',
-        });
-        return;
-      }
       if (/RESOURCE_EXHAUSTED|429/i.test(msg)) {
         res.status(429).json({
-          error: 'تم تجاوز حد الطلبات اللحظي المجاني، جرّب مجدداً بعد ثوانٍ.',
+          error: 'تعذر استخدام محركي Groq وGemini حالياً بسبب حدود الطلبات؛ جرّب بعد قليل.',
         });
         return;
       }
       res.status(502).json({
-        error: 'تعذر الاتصال بخدمة الترجمة عبر Gemini حالياً.',
+        error: 'تعذر الحصول على ترجمة من Groq أو Gemini؛ تحقق من مفاتيح الخادم وتوفر الخدمة.',
       });
     }
   });
