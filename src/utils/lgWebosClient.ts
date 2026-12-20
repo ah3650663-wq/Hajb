@@ -1,4 +1,10 @@
 import { DiscoveredTv, LgConnectionStatus, TvDevice } from '../types';
+import {
+  hasActiveCastSession,
+  requestRealCastSession,
+  sendCastMuteCommand,
+  sendCastShieldCommand,
+} from './castClient';
 
 export const LG_REGISTER_PAYLOAD = (clientKey?: string) => ({
   type: 'register',
@@ -39,10 +45,17 @@ export interface LgCommandResult {
   message: string;
 }
 
+export interface DiscoveryResult {
+  tvs: DiscoveredTv[];
+  bridgeReachable: boolean;
+  serverIsPrivateLan: boolean;
+  lanInterfaces: string[];
+}
+
 export const PREVIEW_NEARBY_TVS: DiscoveredTv[] = [
   {
     id: 'disc-lg-living',
-    name: 'تلفزيون الصالة — LG OLED C3',
+    name: 'تلفزيون الصالة — LG OLED C3 (تجريبي)',
     room: 'الصالة الرئيسية',
     model: 'LG webOS 23',
     platform: 'lg_webos',
@@ -56,7 +69,7 @@ export const PREVIEW_NEARBY_TVS: DiscoveredTv[] = [
   },
   {
     id: 'disc-android-majlis',
-    name: 'شاشة المجلس — Sony Bravia (حجب Overlay)',
+    name: 'شاشة المجلس — Sony Bravia (تجريبي)',
     room: 'المجلس',
     model: 'Google TV / Android TV 12',
     platform: 'android_overlay',
@@ -70,7 +83,7 @@ export const PREVIEW_NEARBY_TVS: DiscoveredTv[] = [
   },
   {
     id: 'disc-cast-bedroom',
-    name: 'شاشة الغرفة — Chromecast TV',
+    name: 'شاشة الغرفة — Chromecast TV (تجريبي)',
     room: 'غرفة الألعاب',
     model: 'Google Cast Receiver',
     platform: 'cast',
@@ -85,59 +98,81 @@ export const PREVIEW_NEARBY_TVS: DiscoveredTv[] = [
 ];
 
 export async function discoverNearbyTvs(
-  bridgeUrl = 'http://localhost:3456'
-): Promise<{ tvs: DiscoveredTv[]; usedLanScan: boolean }> {
-  try {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 1800);
-    const res = await fetch(`${bridgeUrl.replace(/\/$/, '')}/discover`, {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    window.clearTimeout(timeout);
-    if (res.ok) {
-      const data = (await res.json()) as { devices?: DiscoveredTv[] };
-      if (Array.isArray(data.devices) && data.devices.length > 0) {
-        return { tvs: data.devices, usedLanScan: true };
-      }
-    }
-  } catch {
-    // Local Wi-Fi bridge not active in cloud browser preview; return preview nearby TVs
-  }
+  bridgeUrl = 'http://localhost:3456',
+  includeBridge = false
+): Promise<DiscoveryResult> {
+  const foundMap = new Map<string, DiscoveredTv>();
+  let bridgeReachable = false;
+  let serverIsPrivateLan = false;
+  let lanInterfaces: string[] = [];
 
-  return { tvs: PREVIEW_NEARBY_TVS, usedLanScan: false };
+  const scanBridge = async () => {
+    if (!includeBridge) return;
+    try {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 2200);
+      const res = await fetch(`${bridgeUrl.replace(/\/$/, '')}/discover`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      window.clearTimeout(timeout);
+      if (res.ok) {
+        bridgeReachable = true;
+        const data = (await res.json()) as { devices?: DiscoveredTv[] };
+        if (Array.isArray(data.devices)) {
+          for (const tv of data.devices) {
+            foundMap.set(`${tv.ip}:${tv.platform}`, { ...tv, source: 'lan_ssdp' });
+          }
+        }
+      }
+    } catch {
+      // Local Wi-Fi bridge not active
+    }
+  };
+
+  const scanServerLan = async () => {
+    try {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 3200);
+      const res = await fetch('/api/tv/discover', {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      window.clearTimeout(timeout);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          isPrivateNetwork?: boolean;
+          localInterfaces?: string[];
+          devices?: DiscoveredTv[];
+        };
+        serverIsPrivateLan = Boolean(data.isPrivateNetwork);
+        lanInterfaces = Array.isArray(data.localInterfaces) ? data.localInterfaces : [];
+        if (Array.isArray(data.devices)) {
+          for (const tv of data.devices) {
+            const key = `${tv.ip}:${tv.platform}`;
+            if (!foundMap.has(key)) {
+              foundMap.set(key, { ...tv, source: 'server_lan' });
+            }
+          }
+        }
+      }
+    } catch {
+      // Server LAN scan failed or offline
+    }
+  };
+
+  await Promise.all([scanBridge(), scanServerLan()]);
+
+  return {
+    tvs: Array.from(foundMap.values()),
+    bridgeReachable,
+    serverIsPrivateLan,
+    lanInterfaces,
+  };
 }
 
-export async function triggerBrowserCastPicker(): Promise<LgCommandResult> {
-  const PresReq = (
-    window as unknown as {
-      PresentationRequest?: new (urls: string[]) => { start: () => Promise<unknown> };
-    }
-  ).PresentationRequest;
-
-  if (!PresReq) {
-    return {
-      ok: false,
-      message:
-        'متصفحك الحالي لا يدعم نافذة Cast المدمجة؛ استخدم الاكتشاف التلقائي عبر جسر الشبكة المحلية أو متصفح Chrome على أندرويد.',
-    };
-  }
-
-  try {
-    const request = new PresReq([window.location.href]);
-    await request.start();
-    return { ok: true, message: 'تم فتح نافذة اختيار شاشات Cast القريبة.' };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (msg.includes('cancel') || msg.includes('Abort')) {
-      return { ok: false, message: 'تم إلغاء اختيار شاشة Cast.' };
-    }
-    return {
-      ok: false,
-      message:
-        'لم يتم العثور على مستقبل Cast متاح من المتصفح مباشرة. جرّب البحث عبر جسر الواي فاي المحلي.',
-    };
-  }
+export async function triggerBrowserCastPicker() {
+  return requestRealCastSession();
 }
 
 export class LgWebOsConnection {
@@ -169,12 +204,37 @@ export class LgWebOsConnection {
     this.disconnect();
 
     if (device.mode === 'simulator') {
-      this.onStatusChange('simulator', `متصل بالمعاينة التفاعلية: ${device.name}`);
+      this.onStatusChange('simulator', `وضع المعاينة التفاعلية جاهز: ${device.name}`);
+      return;
+    }
+
+    if (device.mode === 'cast_sdk') {
+      if (hasActiveCastSession()) {
+        this.onStatusChange('connected', `مرتبط عبر Google Cast مع ${device.name}`);
+      } else {
+        this.onStatusChange(
+          'disconnected',
+          `جلسة Google Cast غير نشطة لـ ${device.name} — افتح «الشاشات القريبة» واضغط «ربط عبر Cast» لإعادة التنشيط.`
+        );
+      }
+      return;
+    }
+
+    if (device.mode === 'server_lan') {
+      this.testServerLan(device);
       return;
     }
 
     if (device.mode === 'local_bridge') {
       this.testBridge(device);
+      return;
+    }
+
+    if (window.location.protocol === 'https:' && !device.useTls) {
+      this.onStatusChange(
+        'error',
+        'المتصفح على HTTPS يمنع الاتصال غير المشفر ws:// مباشرة؛ فعّل TLS (منفذ 3001) أو استخدم جسر الواي فاي المحلي.'
+      );
       return;
     }
 
@@ -193,7 +253,11 @@ export class LgWebOsConnection {
 
       socket.onmessage = (event) => {
         try {
-          const msg = JSON.parse(event.data);
+          const msg = JSON.parse(event.data) as {
+            type?: string;
+            error?: string;
+            payload?: { 'client-key'?: string };
+          };
           if (msg.type === 'registered') {
             const key = msg.payload?.['client-key'];
             if (key) {
@@ -211,7 +275,7 @@ export class LgWebOsConnection {
       socket.onerror = () => {
         this.onStatusChange(
           'error',
-          'تعذر الاتصال المباشر من المتصفح — شغّل جسر الواي فاي المحلي للاكتشاف والاتصال التلقائي.'
+          'تعذر الاتصال المباشر بالشاشة — تأكد من تفعيل LG Connect Apps في التلفزيون أو شغّل جسر الواي فاي المحلي.'
         );
       };
 
@@ -223,7 +287,42 @@ export class LgWebOsConnection {
     } catch {
       this.onStatusChange(
         'error',
-        'حظر المتصفح اتصال ws:// غير المشفر — فعّل جسر الشبكة المحلية للاتصال التلقائي عبر Wi-Fi.'
+        'حظر المتصفح الاتصال المباشر بالشاشة — استخدم جسر الواي فاي المحلي (localhost:3456).'
+      );
+    }
+  }
+
+  private async testServerLan(device: TvDevice) {
+    this.onStatusChange('connecting', `جاري اختبار الربط عبر الشبكة المحلية مع ${device.name}...`);
+    try {
+      const res = await fetch('/api/tv/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ip: device.ip,
+          port: device.port,
+          useTls: device.useTls,
+          clientKey: device.clientKey,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        clientKey?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'تعذر الوصول للشاشة');
+      }
+      if (data.clientKey && data.clientKey !== device.clientKey) {
+        this.onClientKey(data.clientKey);
+      }
+      this.onStatusChange('connected', `مقترن عبر الشبكة المحلية مع ${device.name}`);
+    } catch (err) {
+      this.onStatusChange(
+        'error',
+        err instanceof Error
+          ? err.message
+          : 'تعذر الوصول للشاشة عبر الشبكة المحلية.'
       );
     }
   }
@@ -231,29 +330,75 @@ export class LgWebOsConnection {
   private async testBridge(device: TvDevice) {
     this.onStatusChange('connecting', `جاري التحقق من جسر الواي فاي (${device.bridgeUrl})...`);
     try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 2200);
       const res = await fetch(`${device.bridgeUrl.replace(/\/$/, '')}/health`, {
         method: 'GET',
+        signal: controller.signal,
       });
+      window.clearTimeout(timer);
       if (!res.ok) throw new Error('Bridge HTTP error');
-      this.onStatusChange('connected', `متصل عبر جسر الواي فاي بشاشة ${device.name}`);
+      this.onStatusChange('connected', `جسر الواي فاي جاهز ومتصل بشاشة ${device.name}`);
     } catch {
       this.onStatusChange(
         'error',
-        `جسر الواي فاي غير مشغّل على ${device.bridgeUrl}. يمكنك التجربة بوضع المحاكاة أو تشغيل ملف الجسر.`
+        `جسر الواي فاي غير مشغّل على ${device.bridgeUrl}. نزّل ملف hajb-lg-bridge.mjs وشغّله على جهاز في نفس الواي فاي أو اربط عبر Cast.`
       );
     }
   }
 
-  async sendScreenState(device: TvDevice, hideScreen: boolean): Promise<LgCommandResult> {
+  async sendScreenState(
+    device: TvDevice,
+    hideScreen: boolean,
+    coverImageUrl?: string
+  ): Promise<LgCommandResult> {
+    if (device.mode === 'simulator') {
+      return {
+        ok: true,
+        message: hideScreen ? 'تم حجب الشاشة فوراً (معاينة)' : 'تم إظهار الشاشة (معاينة)',
+      };
+    }
+
+    if (device.mode === 'cast_sdk') {
+      return sendCastShieldCommand(hideScreen, coverImageUrl);
+    }
+
     const uri = hideScreen
       ? 'ssap://com.webos.service.tvpower/power/turnOffScreen'
       : 'ssap://com.webos.service.tvpower/power/turnOnScreen';
 
-    if (device.mode === 'simulator') {
-      return {
-        ok: true,
-        message: hideScreen ? 'تم حجب الشاشة فوراً' : 'تم إظهار الشاشة',
-      };
+    if (device.mode === 'server_lan') {
+      try {
+        const res = await fetch('/api/tv/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ip: device.ip,
+            port: device.port,
+            useTls: device.useTls,
+            clientKey: device.clientKey,
+            uri,
+            payload: { standbyMode: 'active' },
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          clientKey?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          return { ok: false, message: data.error || 'فشل إرسال أمر الحجب للشاشة.' };
+        }
+        if (data.clientKey && data.clientKey !== device.clientKey) {
+          this.onClientKey(data.clientKey);
+        }
+        return {
+          ok: true,
+          message: hideScreen ? 'تم إعتام الشاشة عبر الواي فاي' : 'تم إظهار الشاشة عبر الواي فاي',
+        };
+      } catch {
+        return { ok: false, message: 'تعذر الوصول إلى خادم الشبكة المحلية.' };
+      }
     }
 
     if (device.mode === 'local_bridge') {
@@ -264,15 +409,32 @@ export class LgWebOsConnection {
           body: JSON.stringify({
             ip: device.ip,
             port: device.port,
+            useTls: device.useTls,
             clientKey: device.clientKey,
             uri,
             payload: { standbyMode: 'active' },
           }),
         });
-        if (!res.ok) throw new Error('Failed');
-        return { ok: true, message: hideScreen ? 'تم إعتام الشاشة عبر الواي فاي' : 'تم إظهار الشاشة عبر الواي فاي' };
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          clientKey?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            message: data.error || 'رفضت الشاشة الأمر أو لم يتم قبول الاقتران على التلفزيون.',
+          };
+        }
+        if (data.clientKey && data.clientKey !== device.clientKey) {
+          this.onClientKey(data.clientKey);
+        }
+        return {
+          ok: true,
+          message: hideScreen ? 'تم إعتام الشاشة عبر الواي فاي' : 'تم إظهار الشاشة عبر الواي فاي',
+        };
       } catch {
-        return { ok: false, message: 'تعذر الوصول إلى جسر الواي فاي المحلي' };
+        return { ok: false, message: 'تعذر الوصول إلى جسر الواي فاي المحلي (localhost:3456).' };
       }
     }
 
@@ -291,14 +453,39 @@ export class LgWebOsConnection {
       };
     }
 
-    return { ok: false, message: 'لا يوجد اتصال نشط مع الشاشة' };
+    return { ok: false, message: 'لا يوجد اتصال نشط مع الشاشة. افتح تبويب الشاشات القريبة وحدّث الربط.' };
   }
 
   async sendMuteState(device: TvDevice, muted: boolean): Promise<LgCommandResult> {
-    const uri = 'ssap://audio/setMuted';
-
     if (device.mode === 'simulator') {
       return { ok: true, message: muted ? 'تم كتم الصوت' : 'تمت إعادة الصوت' };
+    }
+
+    if (device.mode === 'cast_sdk') {
+      return sendCastMuteCommand(muted);
+    }
+
+    const uri = 'ssap://audio/setMuted';
+
+    if (device.mode === 'server_lan') {
+      try {
+        const res = await fetch('/api/tv/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ip: device.ip,
+            port: device.port,
+            useTls: device.useTls,
+            clientKey: device.clientKey,
+            uri,
+            payload: { muted },
+          }),
+        });
+        if (!res.ok) throw new Error('Failed');
+        return { ok: true, message: muted ? 'تم كتم الصوت' : 'تمت إعادة الصوت' };
+      } catch {
+        return { ok: false, message: 'تعذر إرسال أمر الصوت عبر الشبكة المحلية' };
+      }
     }
 
     if (device.mode === 'local_bridge') {
@@ -309,6 +496,7 @@ export class LgWebOsConnection {
           body: JSON.stringify({
             ip: device.ip,
             port: device.port,
+            useTls: device.useTls,
             clientKey: device.clientKey,
             uri,
             payload: { muted },
@@ -317,7 +505,7 @@ export class LgWebOsConnection {
         if (!res.ok) throw new Error('Failed');
         return { ok: true, message: muted ? 'تم كتم الصوت' : 'تمت إعادة الصوت' };
       } catch {
-        return { ok: false, message: 'تعذر إرسال أمر الصوت' };
+        return { ok: false, message: 'تعذر إرسال أمر الصوت لجسر الواي فاي' };
       }
     }
 
@@ -338,7 +526,7 @@ export class LgWebOsConnection {
 }
 
 export function generateLocalBridgeScript(): string {
-  return `// hajb-lg-bridge.mjs — جسر الواي فاي والاكتشاف التلقائي للشاشات القريبة (SSDP + LG webOS)
+  return `// hajb-lg-bridge.mjs — جسر الواي فاي والاكتشاف التلقائي للشاشات (SSDP/DIAL + LG webOS ws/wss)
 // التشغيل: npm install ws && node hajb-lg-bridge.mjs
 import http from 'node:http';
 import dgram from 'node:dgram';
@@ -347,66 +535,123 @@ import WebSocket from 'ws';
 const PORT = 3456;
 const tvSockets = new Map();
 
-function scanNearbySsdp(timeoutMs = 1800) {
+function parseTag(xml, tag) {
+  const m = new RegExp(\`<\${tag}[^>]*>([^<]+)</\${tag}>\`, 'i').exec(xml);
+  return m?.[1]?.trim() || '';
+}
+
+async function inspectDevice(ip, rawHeaders) {
+  const location = /^LOCATION:\\s*(.+)$/im.exec(rawHeaders)?.[1]?.trim() || '';
+  const serverLine = /^SERVER:\\s*(.+)$/im.exec(rawHeaders)?.[1]?.trim() || '';
+  const stLine = /^ST:\\s*(.+)$/im.exec(rawHeaders)?.[1]?.trim() || '';
+
+  let friendlyName = '';
+  let manufacturer = '';
+  let modelName = '';
+
+  if (location && /^https?:\\/\\//i.test(location)) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 900);
+      const res = await fetch(location, { signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const xml = await res.text();
+        friendlyName = parseTag(xml, 'friendlyName');
+        manufacturer = parseTag(xml, 'manufacturer');
+        modelName = parseTag(xml, 'modelName');
+      }
+    } catch {}
+  }
+
+  const fingerprint = \`\${friendlyName} \${manufacturer} \${modelName} \${serverLine} \${stLine}\`;
+  const isLg = /\\b(lge|lg\\s|webos)\\b/i.test(fingerprint);
+  const isCast = /\\b(eureka|chromecast|google|android|bravia|sony|tcl|shield)\\b/i.test(fingerprint);
+  const isTv = isLg || isCast || /\\b(tv|samsung|tizen|hisense|philips|media|renderer|dial)\\b/i.test(fingerprint);
+
+  if (!isTv) return null;
+
+  const platform = isLg ? 'lg_webos' : isCast ? 'cast' : 'android_overlay';
+  return {
+    id: \`lan-\${platform}-\${ip}\`,
+    name: friendlyName || (isLg ? \`شاشة LG (\${ip})\` : \`شاشة ذكية (\${ip})\`),
+    room: 'الشبكة المحلية',
+    model: modelName || manufacturer || serverLine.slice(0, 40) || 'Smart TV',
+    platform,
+    ip,
+    port: isLg ? 3000 : 8009,
+    useTls: false,
+    signalStrength: 'قوي جداً',
+    supportsZeroCut: isLg,
+    supportsOverlayImage: !isLg,
+    supportsLiveSubtitles: !isLg,
+    source: 'lan_ssdp'
+  };
+}
+
+function scanNearbySsdp(timeoutMs = 2000) {
   return new Promise((resolve) => {
     const socket = dgram.createSocket('udp4');
-    const found = new Map();
-    const searchMsg = Buffer.from(
-      'M-SEARCH * HTTP/1.1\\r\\n' +
-      'HOST: 239.255.255.250:1900\\r\\n' +
-      'MAN: "ssdp:discover"\\r\\n' +
-      'MX: 2\\r\\n' +
-      'ST: urn:lge-com:service:webos-second-screen:1\\r\\n\\r\\n'
-    );
+    const foundRaw = new Map();
+    const targets = [
+      'urn:lge-com:service:webos-second-screen:1',
+      'urn:dial-multiscreen-org:service:dial:1',
+      'ssdp:all'
+    ];
 
     socket.on('message', (msg, rinfo) => {
-      const text = msg.toString();
-      if (!found.has(rinfo.address)) {
-        const serverLine = /SERVER:\\s*(.+)/i.exec(text)?.[1]?.trim() || 'Smart TV';
-        const isLg = /webos|lge/i.test(text);
-        found.set(rinfo.address, {
-          id: \`lan-\${rinfo.address}\`,
-          name: isLg ? \`شاشة LG (\${rinfo.address})\` : \`شاشة ذكية (\${rinfo.address})\`,
-          room: 'الشبكة المحلية',
-          model: serverLine.slice(0, 40),
-          platform: isLg ? 'lg_webos' : 'cast',
-          ip: rinfo.address,
-          port: isLg ? 3000 : 8009,
-          signalStrength: 'قوي جداً',
-          supportsZeroCut: isLg,
-          supportsOverlayImage: !isLg,
-          supportsLiveSubtitles: !isLg,
-          source: 'lan_ssdp'
-        });
-      }
+      const prev = foundRaw.get(rinfo.address) || '';
+      foundRaw.set(rinfo.address, \`\${prev}\\n\${msg.toString()}\`);
     });
 
     socket.bind(() => {
       socket.setBroadcast(true);
-      socket.send(searchMsg, 0, searchMsg.length, 1900, '239.255.255.250');
+      for (const st of targets) {
+        const searchMsg = Buffer.from(
+          'M-SEARCH * HTTP/1.1\\r\\n' +
+          'HOST: 239.255.255.250:1900\\r\\n' +
+          'MAN: "ssdp:discover"\\r\\n' +
+          'MX: 2\\r\\n' +
+          \`ST: \${st}\\r\\n\\r\\n\`
+        );
+        socket.send(searchMsg, 0, searchMsg.length, 1900, '239.255.255.250');
+      }
     });
 
-    setTimeout(() => {
+    setTimeout(async () => {
       try { socket.close(); } catch {}
-      resolve(Array.from(found.values()));
+      const list = await Promise.all(
+        Array.from(foundRaw.entries()).map(([ip, raw]) => inspectDevice(ip, raw))
+      );
+      resolve(list.filter(Boolean));
     }, timeoutMs);
   });
 }
 
-function getOrConnectTv(ip, port = 3000, clientKey = '') {
-  return new Promise((resolve, reject) => {
-    const key = \`\${ip}:\${port}\`;
-    const existing = tvSockets.get(key);
-    if (existing && existing.readyState === WebSocket.OPEN) {
-      return resolve(existing);
-    }
+function openTvSocket(ip, port = 3000, useTls = false, clientKey = '') {
+  const key = \`\${useTls ? 'wss' : 'ws'}://\${ip}:\${port}\`;
+  const existing = tvSockets.get(key);
+  if (existing && existing.ws.readyState === WebSocket.OPEN) {
+    return Promise.resolve(existing);
+  }
 
-    const ws = new WebSocket(\`ws://\${ip}:\${port}\`);
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(key, { rejectUnauthorized: false });
+    let done = false;
+    const timer = setTimeout(() => {
+      if (!done) {
+        done = true;
+        try { ws.close(); } catch {}
+        reject(new Error('انتهت مهلة موافقة التلفزيون على الاقتران'));
+      }
+    }, 6500);
+
     ws.on('open', () => {
       ws.send(JSON.stringify({
         type: 'register',
         id: 'register_0',
         payload: {
+          forcePairing: false,
           pairingType: 'PROMPT',
           'client-key': clientKey || undefined,
           manifest: {
@@ -421,21 +666,51 @@ function getOrConnectTv(ip, port = 3000, clientKey = '') {
     });
 
     ws.on('message', (data) => {
-      const msg = JSON.parse(data.toString());
-      if (msg.type === 'registered') {
-        tvSockets.set(key, ws);
-        resolve(ws);
-      }
+      try {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === 'registered' && !done) {
+          done = true;
+          clearTimeout(timer);
+          const issuedKey = msg.payload?.['client-key'] || clientKey;
+          const entry = { ws, clientKey: issuedKey };
+          tvSockets.set(key, entry);
+          resolve(entry);
+        } else if (msg.type === 'error' && !done) {
+          done = true;
+          clearTimeout(timer);
+          try { ws.close(); } catch {}
+          reject(new Error(msg.error || 'Pairing rejected'));
+        }
+      } catch {}
     });
 
-    ws.on('error', (err) => reject(err));
+    ws.on('close', () => tvSockets.delete(key));
+    ws.on('error', (err) => {
+      if (!done) {
+        done = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
   });
+}
+
+async function getOrConnectTv(ip, port = 3000, useTls = false, clientKey = '') {
+  try {
+    return await openTvSocket(ip, port, useTls, clientKey);
+  } catch (err) {
+    if (!useTls && port === 3000) {
+      return await openTvSocket(ip, 3001, true, clientKey);
+    }
+    throw err;
+  }
 }
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Private-Network', 'true');
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -458,14 +733,16 @@ const server = http.createServer(async (req, res) => {
     req.on('data', (chunk) => (body += chunk));
     req.on('end', async () => {
       try {
-        const { ip, port, clientKey, uri, payload } = JSON.parse(body);
-        const ws = await getOrConnectTv(ip, port, clientKey);
-        ws.send(JSON.stringify({ type: 'request', id: \`req_\${Date.now()}\`, uri, payload }));
+        const { ip, port, useTls, clientKey, uri, payload } = JSON.parse(body);
+        const conn = await getOrConnectTv(ip, port, Boolean(useTls), clientKey);
+        if (uri) {
+          conn.ws.send(JSON.stringify({ type: 'request', id: \`req_\${Date.now()}\`, uri, payload }));
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true }));
+        res.end(JSON.stringify({ ok: true, clientKey: conn.clientKey }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: String(err) }));
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
       }
     });
     return;

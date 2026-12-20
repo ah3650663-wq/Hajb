@@ -1,6 +1,21 @@
-export type ConnectionMode = 'simulator' | 'direct_ws' | 'local_bridge';
+export type ConnectionMode =
+  | 'simulator'
+  | 'direct_ws'
+  | 'server_lan'
+  | 'local_bridge'
+  | 'cast_sdk';
 
 export type TvPlatform = 'lg_webos' | 'android_overlay' | 'cast';
+
+export type TvOsInstallTarget = 'android_tv' | 'lg_webos' | 'samsung_tizen' | 'browser';
+
+export type ConsolePlatform = 'playstation' | 'xbox';
+
+export type DialectId = 'msa' | 'sudanese' | 'egyptian' | 'qatari' | 'saudi';
+
+export type CaptureSourceMode = 'demo' | 'screen' | 'camera' | 'bridge';
+
+export type GameGlossaryId = 'gta' | 'rdr2' | 'tlou' | 'cyberpunk' | 'custom';
 
 export type LgConnectionStatus =
   | 'simulator'
@@ -27,6 +42,8 @@ export type SessionProfile = 'majlis' | 'kids';
 export type ShieldScenarioId = 'guests' | 'athan' | 'call';
 
 export type EmergencyAudioBehavior = 'keep' | 'soft_fade' | 'mute';
+
+export type ControllerShieldCombo = 'l3_r3' | 'select_start' | 'l1_r1' | 'none';
 
 export interface CustomShieldImage {
   dataUrl: string;
@@ -60,11 +77,12 @@ export interface DiscoveredTv {
   platform: TvPlatform;
   ip: string;
   port: number;
+  useTls?: boolean;
   signalStrength: 'قوي جداً' | 'ممتاز' | 'جيد';
   supportsZeroCut: boolean;
   supportsOverlayImage: boolean;
   supportsLiveSubtitles: boolean;
-  source: 'lan_ssdp' | 'preview_nearby';
+  source: 'lan_ssdp' | 'server_lan' | 'cast_sdk' | 'preview_nearby';
 }
 
 export interface BlackoutEvent {
@@ -87,7 +105,66 @@ export interface SubtitleLine {
   replacedCount: number;
   detectedCategories: ProfanityCategory[];
   timestamp: string;
-  translationSource?: 'gemini' | 'local';
+  dialect?: DialectId;
+  translationSource?: 'gemini' | 'free_neural' | 'local' | 'ocr_local' | 'cache';
+}
+
+export interface RemotePlayChecklist {
+  appInstalled: boolean;
+  remoteEnabledOnConsole: boolean;
+  controllerPairedBluetooth: boolean;
+  subtitlesEnabledInGame: boolean;
+}
+
+export interface BuiltInRemotePlayConfig {
+  consoleIp: string;
+  pairingPin: string;
+  psnAccountId: string;
+  xboxConsoleId: string;
+  resolution: '1080p' | '720p' | '540p';
+  fps: 60 | 30;
+  localStreamUrl: string;
+}
+
+export interface CustomGlossaryEntry {
+  term: string;
+  translation: string;
+}
+
+export interface PairedTvState {
+  connected: boolean;
+  roomCode: string | null;
+  tvConnected: boolean;
+  phoneConnected: boolean;
+  error: string | null;
+}
+
+export interface SyncedSubtitlePayload {
+  speaker: string;
+  rawText: string;
+  filteredArabic: string;
+  dialect: DialectId;
+  profanityMode: ProfanityFilterMode;
+  timestamp: string;
+}
+
+export interface SyncedShieldPayload {
+  hidden: boolean;
+  coverMode: ShieldCoverMode;
+  coverUrl: string | null;
+  audioLevel: 'normal' | 'soft' | 'muted';
+}
+
+export type TvSubtitleFontScale = 'large' | 'xlarge' | 'giant';
+export type TvSubtitlePosition = 'bottom' | 'center' | 'top';
+export type TvSubtitleBgStyle = 'transparent' | 'translucent' | 'bar' | 'chroma';
+
+export interface TvSubtitleStyle {
+  fontScale: TvSubtitleFontScale;
+  position: TvSubtitlePosition;
+  bgStyle: TvSubtitleBgStyle;
+  showOriginal: boolean;
+  showMeta: boolean;
 }
 
 export interface HajbSettings {
@@ -105,6 +182,19 @@ export interface HajbSettings {
   profanityMode: ProfanityFilterMode;
   customFunnyWords: string[];
   customBlockedWords: string[];
+  // Yalla Arabi localization & console fields
+  activeDialect: DialectId;
+  installedPacks: DialectId[];
+  activeConsole: ConsolePlatform;
+  remotePlaySetup: Record<ConsolePlatform, RemotePlayChecklist>;
+  remotePlayConfig: Record<ConsolePlatform, BuiltInRemotePlayConfig>;
+  tvSubtitleStyle: TvSubtitleStyle;
+  controllerShieldCombo: ControllerShieldCombo;
+  activeGameGlossary: GameGlossaryId;
+  customGlossary: CustomGlossaryEntry[];
+  roiTopPercent: number;
+  roiHeightPercent: number;
+  ocrIntervalMs: number;
 }
 
 export interface HajbAppState {

@@ -1,35 +1,48 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  History,
-  Settings,
+  CheckSquare,
+  Languages,
+  QrCode,
+  ScanText,
   Shield,
-  Wifi,
 } from 'lucide-react';
 import {
   BlackoutEvent,
   ConnectionMode,
+  DialectId,
   DiscoveredTv,
   EmergencyAudioBehavior,
   HajbAppState,
   HajbSettings,
   LgConnectionStatus,
   MediaSceneMode,
+  PairedTvState,
   ProfanityFilterMode,
   SessionProfile,
   ShieldScenarioId,
+  SyncedSubtitlePayload,
   TvDevice,
 } from './types';
 import { LgWebOsConnection } from './utils/lgWebosClient';
 import { ambientAudio, AudioLevelMode } from './utils/ambientAudio';
 import { DEFAULT_FUNNY_REPLACEMENTS } from './utils/profanityFilter';
 import { SHIELD_PRESETS } from './data/presets';
+import { GAME_GLOSSARIES } from './data/languagePacks';
+import { YallaArabiPairClient } from './utils/pairClient';
+import { useGamepad } from './hooks/useGamepad';
+import { LiveTranslatorView } from './components/LiveTranslatorView';
+import { ReadinessHubView } from './components/ReadinessHubView';
+import { LanguagePacksView } from './components/LanguagePacksView';
+import { TvAppHubView } from './components/TvAppHubView';
+import { TvReceiverView } from './components/TvReceiverView';
+import { QrScannerModal } from './components/QrScannerModal';
 import { EmergencyRemoteView } from './components/EmergencyRemoteView';
-import { TvPairingView } from './components/TvPairingView';
 import { SettingsView } from './components/SettingsView';
 import { HistoryView } from './components/HistoryView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-type AppTab = 'remote' | 'tv' | 'settings' | 'history';
+type AppTab = 'live' | 'setup' | 'packs' | 'tv' | 'shield';
+type ShieldSubTab = 'remote' | 'settings' | 'history';
 
 const STORAGE_KEY = 'hajb_tv_shield_state_v3';
 const THEME_KEY = 'hajb_tv_theme_v1';
@@ -69,6 +82,42 @@ const DEFAULT_DEVICES: TvDevice[] = [
   },
 ];
 
+const DEFAULT_REMOTE_PLAY_CHECKLIST = {
+  appInstalled: false,
+  remoteEnabledOnConsole: false,
+  controllerPairedBluetooth: false,
+  subtitlesEnabledInGame: true,
+};
+
+const DEFAULT_REMOTE_PLAY_CONFIG = {
+  playstation: {
+    consoleIp: '192.168.1.50',
+    pairingPin: '',
+    psnAccountId: '',
+    xboxConsoleId: '',
+    resolution: '720p' as const,
+    fps: 60 as const,
+    localStreamUrl: 'http://127.0.0.1:4100/stream',
+  },
+  xbox: {
+    consoleIp: '192.168.1.60',
+    pairingPin: '',
+    psnAccountId: '',
+    xboxConsoleId: '',
+    resolution: '720p' as const,
+    fps: 60 as const,
+    localStreamUrl: 'http://127.0.0.1:4200/stream',
+  },
+};
+
+const DEFAULT_TV_SUBTITLE_STYLE = {
+  fontScale: 'xlarge' as const,
+  position: 'bottom' as const,
+  bgStyle: 'translucent' as const,
+  showOriginal: false,
+  showMeta: false,
+};
+
 const DEFAULT_SETTINGS: HajbSettings = {
   timedPresets: [10, 20, 30, 60],
   sessionProfile: 'majlis',
@@ -84,7 +133,27 @@ const DEFAULT_SETTINGS: HajbSettings = {
   profanityMode: 'replacement',
   customFunnyWords: DEFAULT_FUNNY_REPLACEMENTS,
   customBlockedWords: [],
+  activeDialect: 'sudanese',
+  installedPacks: ['msa', 'sudanese', 'egyptian', 'qatari', 'saudi'],
+  activeConsole: 'playstation',
+  remotePlaySetup: {
+    playstation: { ...DEFAULT_REMOTE_PLAY_CHECKLIST },
+    xbox: { ...DEFAULT_REMOTE_PLAY_CHECKLIST },
+  },
+  remotePlayConfig: {
+    playstation: { ...DEFAULT_REMOTE_PLAY_CONFIG.playstation },
+    xbox: { ...DEFAULT_REMOTE_PLAY_CONFIG.xbox },
+  },
+  tvSubtitleStyle: { ...DEFAULT_TV_SUBTITLE_STYLE },
+  controllerShieldCombo: 'l3_r3',
+  activeGameGlossary: 'gta',
+  customGlossary: [],
+  roiTopPercent: 74,
+  roiHeightPercent: 20,
+  ocrIntervalMs: 1400,
 };
+
+const VALID_DIALECTS: DialectId[] = ['msa', 'sudanese', 'egyptian', 'qatari', 'saudi'];
 
 function normalizeProfanityMode(mode: unknown): ProfanityFilterMode {
   if (mode === 'replacement' || mode === 'censored' || mode === 'raw') {
@@ -100,17 +169,109 @@ function loadInitialState(): HajbAppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as HajbAppState;
-      if (parsed && Array.isArray(parsed.devices) && parsed.devices.length > 0) {
-        const mergedSettings = { ...DEFAULT_SETTINGS, ...parsed.settings };
-        return {
-          ...parsed,
-          settings: {
-            ...mergedSettings,
-            profanityMode: normalizeProfanityMode(mergedSettings.profanityMode),
+      const parsed = JSON.parse(raw) as Partial<HajbAppState>;
+      const validDevices =
+        Array.isArray(parsed?.devices) && parsed.devices.length > 0
+          ? parsed.devices.filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string')
+          : DEFAULT_DEVICES;
+      const devices = validDevices.length > 0 ? validDevices : DEFAULT_DEVICES;
+      const activeDeviceId =
+        typeof parsed?.activeDeviceId === 'string' &&
+        devices.some((d) => d.id === parsed.activeDeviceId)
+          ? parsed.activeDeviceId
+          : devices[0].id;
+      const rawSettings: Partial<HajbSettings> = parsed?.settings ?? {};
+      const installedPacks =
+        Array.isArray(rawSettings.installedPacks) && rawSettings.installedPacks.length > 0
+          ? Array.from(
+              new Set([
+                'msa' as DialectId,
+                ...rawSettings.installedPacks.filter((d): d is DialectId =>
+                  VALID_DIALECTS.includes(d as DialectId)
+                ),
+              ])
+            )
+          : DEFAULT_SETTINGS.installedPacks;
+
+      const activeDialect =
+        rawSettings.activeDialect &&
+        VALID_DIALECTS.includes(rawSettings.activeDialect) &&
+        installedPacks.includes(rawSettings.activeDialect)
+          ? rawSettings.activeDialect
+          : installedPacks.includes('sudanese')
+          ? 'sudanese'
+          : 'msa';
+
+      const mergedSettings: HajbSettings = {
+        ...DEFAULT_SETTINGS,
+        ...rawSettings,
+        profanityMode: normalizeProfanityMode(rawSettings.profanityMode),
+        timedPresets:
+          Array.isArray(rawSettings.timedPresets) && rawSettings.timedPresets.length > 0
+            ? rawSettings.timedPresets
+            : DEFAULT_SETTINGS.timedPresets,
+        selectedPresetId: SHIELD_PRESETS.some((p) => p.id === rawSettings.selectedPresetId)
+          ? (rawSettings.selectedPresetId as string)
+          : SHIELD_PRESETS[0].id,
+        customFunnyWords: Array.isArray(rawSettings.customFunnyWords)
+          ? rawSettings.customFunnyWords.filter((w): w is string => typeof w === 'string')
+          : DEFAULT_SETTINGS.customFunnyWords,
+        customBlockedWords: Array.isArray(rawSettings.customBlockedWords)
+          ? rawSettings.customBlockedWords.filter((w): w is string => typeof w === 'string')
+          : DEFAULT_SETTINGS.customBlockedWords,
+        installedPacks,
+        activeDialect,
+        activeConsole:
+          rawSettings.activeConsole === 'xbox' ? 'xbox' : 'playstation',
+        remotePlaySetup: {
+          playstation: {
+            ...DEFAULT_REMOTE_PLAY_CHECKLIST,
+            ...(rawSettings.remotePlaySetup?.playstation ?? {}),
           },
-        };
-      }
+          xbox: {
+            ...DEFAULT_REMOTE_PLAY_CHECKLIST,
+            ...(rawSettings.remotePlaySetup?.xbox ?? {}),
+          },
+        },
+        remotePlayConfig: {
+          playstation: {
+            ...DEFAULT_REMOTE_PLAY_CONFIG.playstation,
+            ...(rawSettings.remotePlayConfig?.playstation ?? {}),
+          },
+          xbox: {
+            ...DEFAULT_REMOTE_PLAY_CONFIG.xbox,
+            ...(rawSettings.remotePlayConfig?.xbox ?? {}),
+          },
+        },
+        tvSubtitleStyle: {
+          ...DEFAULT_TV_SUBTITLE_STYLE,
+          ...(rawSettings.tvSubtitleStyle ?? {}),
+        },
+        customGlossary: Array.isArray(rawSettings.customGlossary)
+          ? rawSettings.customGlossary.filter(
+              (g) => g && typeof g.term === 'string' && typeof g.translation === 'string'
+            )
+          : [],
+        roiTopPercent:
+          typeof rawSettings.roiTopPercent === 'number'
+            ? Math.min(85, Math.max(45, rawSettings.roiTopPercent))
+            : DEFAULT_SETTINGS.roiTopPercent,
+        roiHeightPercent:
+          typeof rawSettings.roiHeightPercent === 'number'
+            ? Math.min(35, Math.max(10, rawSettings.roiHeightPercent))
+            : DEFAULT_SETTINGS.roiHeightPercent,
+        ocrIntervalMs:
+          typeof rawSettings.ocrIntervalMs === 'number'
+            ? Math.min(5000, Math.max(1000, rawSettings.ocrIntervalMs))
+            : DEFAULT_SETTINGS.ocrIntervalMs,
+      };
+
+      return {
+        devices,
+        activeDeviceId,
+        history: Array.isArray(parsed?.history) ? parsed.history : [],
+        settings: mergedSettings,
+      };
     }
   } catch {
     // Fallback cleanly
@@ -126,17 +287,33 @@ function loadInitialState(): HajbAppState {
 const NAV_TABS: {
   id: AppTab;
   label: string;
+  mobileLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'remote', label: 'زر الطوارئ', icon: Shield },
-  { id: 'tv', label: 'الشاشات القريبة', icon: Wifi },
-  { id: 'settings', label: 'الصورة والفلتر', icon: Settings },
-  { id: 'history', label: 'السجل', icon: History },
+  { id: 'live', label: 'التعريب الحي', mobileLabel: 'التعريب', icon: ScanText },
+  { id: 'setup', label: 'الجاهزية', mobileLabel: 'الجاهزية', icon: CheckSquare },
+  { id: 'packs', label: 'حزم اللهجات', mobileLabel: 'اللهجات', icon: Languages },
+  { id: 'tv', label: 'تلفاز وQR', mobileLabel: 'التلفاز', icon: QrCode },
+  { id: 'shield', label: 'حجب', mobileLabel: 'حجب', icon: Shield },
+];
+
+const SHIELD_SUBTABS: { id: ShieldSubTab; label: string }[] = [
+  { id: 'remote', label: 'الدرع والتحكم' },
+  { id: 'settings', label: 'الصورة والفلتر' },
+  { id: 'history', label: 'السجل' },
 ];
 
 export function App() {
+  const [tvMode, setTvMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('mode') === 'tv';
+  });
+
   const [state, setState] = useState<HajbAppState>(loadInitialState);
-  const [activeTab, setActiveTab] = useState<AppTab>('remote');
+  const [activeTab, setActiveTab] = useState<AppTab>('live');
+  const [shieldSubTab, setShieldSubTab] = useState<ShieldSubTab>('remote');
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(THEME_KEY);
@@ -155,7 +332,18 @@ export function App() {
 
   const [connectionStatus, setConnectionStatus] = useState<LgConnectionStatus>('simulator');
   const [connectionDetail, setConnectionDetail] = useState('وضع المعاينة التفاعلية جاهز');
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
 
+  const [pairedTv, setPairedTv] = useState<PairedTvState>({
+    connected: false,
+    roomCode: null,
+    tvConnected: false,
+    phoneConnected: false,
+    error: null,
+  });
+
+  const pairClientRef = useRef<YallaArabiPairClient | null>(null);
+  const lgClientRef = useRef<LgWebOsConnection | null>(null);
   const activeSessionRef = useRef<{
     startedAt: string;
     triggerType: 'manual' | 'timed';
@@ -169,8 +357,25 @@ export function App() {
     [state.devices, state.activeDeviceId]
   );
 
-  const lgClientRef = useRef<LgWebOsConnection | null>(null);
+  // Single health check for optional server-side Gemini availability
+  useEffect(() => {
+    let active = true;
+    fetch('/api/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { geminiConfigured?: boolean } | null) => {
+        if (active && data && typeof data.geminiConfigured === 'boolean') {
+          setGeminiConfigured(data.geminiConfigured);
+        }
+      })
+      .catch(() => {
+        if (active) setGeminiConfigured(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
+  // Persist app state cleanly
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -179,6 +384,7 @@ export function App() {
     }
   }, [state]);
 
+  // Apply light/dark theme class
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) {
@@ -193,7 +399,149 @@ export function App() {
     }
   }, [isDark]);
 
+  // Connect real-time QR WebSocket client (phone role) when not in full-screen TV receiver mode
   useEffect(() => {
+    if (tvMode) return;
+
+    const initialPairCode = new URLSearchParams(window.location.search).get('pair');
+    const cleanPairCode =
+      initialPairCode && /^\d{6}$/.test(initialPairCode) ? initialPairCode : null;
+
+    const client = new YallaArabiPairClient(
+      'phone',
+      (msg) => {
+        if (msg.type === 'phone:joined' && msg.code) {
+          setPairedTv((prev) => ({
+            ...prev,
+            roomCode: msg.code ?? null,
+            tvConnected: Boolean(msg.tvConnected),
+            phoneConnected: true,
+            error: null,
+          }));
+        } else if (msg.type === 'pair:status') {
+          setPairedTv((prev) => ({
+            ...prev,
+            roomCode: msg.code ?? prev.roomCode,
+            tvConnected:
+              typeof msg.tvConnected === 'boolean' ? msg.tvConnected : prev.tvConnected,
+            phoneConnected:
+              typeof msg.phoneConnected === 'boolean' ? msg.phoneConnected : prev.phoneConnected,
+          }));
+        } else if (msg.type === 'pair:left') {
+          setPairedTv((prev) => ({
+            ...prev,
+            roomCode: null,
+            tvConnected: false,
+            phoneConnected: false,
+            error: null,
+          }));
+        } else if (msg.type === 'pair:error' && msg.error) {
+          setPairedTv((prev) => ({
+            ...prev,
+            error: msg.error ?? 'تعذر الربط بالرمز المدخل.',
+          }));
+        }
+      },
+      (connected) => {
+        setPairedTv((prev) => ({ ...prev, connected }));
+      }
+    );
+
+    pairClientRef.current = client;
+    if (cleanPairCode) {
+      client.connect(cleanPairCode);
+      setActiveTab('live');
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete('pair');
+      window.history.replaceState({}, '', nextUrl.toString());
+    }
+
+    return () => {
+      client.disconnect();
+      pairClientRef.current = null;
+    };
+  }, [tvMode]);
+
+  const handleJoinRoomCode = useCallback((code: string) => {
+    setPairedTv((prev) => ({ ...prev, error: null }));
+    pairClientRef.current?.joinRoom(code);
+  }, []);
+
+  const handleDisconnectPair = useCallback(() => {
+    pairClientRef.current?.leaveRoom();
+    setPairedTv((prev) => ({
+      ...prev,
+      roomCode: null,
+      tvConnected: false,
+      phoneConnected: false,
+      error: null,
+    }));
+  }, []);
+
+  const resolveCoverUrl = useCallback((): string | null => {
+    if (state.settings.coverMode === 'black') return null;
+    if (state.settings.coverMode === 'custom' && state.settings.customCoverImage?.dataUrl) {
+      return state.settings.customCoverImage.dataUrl;
+    }
+    const preset =
+      SHIELD_PRESETS.find((p) => p.id === state.settings.selectedPresetId) ??
+      SHIELD_PRESETS[0];
+    if (/^https?:\/\//i.test(preset.src)) return preset.src;
+    return `${window.location.origin}${preset.src.startsWith('/') ? '' : '/'}${preset.src}`;
+  }, [
+    state.settings.coverMode,
+    state.settings.customCoverImage,
+    state.settings.selectedPresetId,
+  ]);
+
+  // Sync active dialect / filter / game / TV subtitle style whenever paired TV connects or settings change
+  useEffect(() => {
+    if (!pairedTv.tvConnected || !pairedTv.roomCode) return;
+    const gameTitle =
+      GAME_GLOSSARIES.find((g) => g.id === state.settings.activeGameGlossary)?.title ??
+      'GTA Series';
+    pairClientRef.current?.sendConfig({
+      dialect: state.settings.activeDialect,
+      profanityMode: state.settings.profanityMode,
+      gameTitle,
+      tvStyle: state.settings.tvSubtitleStyle,
+    });
+  }, [
+    pairedTv.roomCode,
+    pairedTv.tvConnected,
+    state.settings.activeDialect,
+    state.settings.activeGameGlossary,
+    state.settings.profanityMode,
+    state.settings.tvSubtitleStyle,
+  ]);
+
+  const handleSendSubtitleToTv = useCallback(
+    (payload: SyncedSubtitlePayload | null) => {
+      if (!pairedTv.tvConnected) return;
+      pairClientRef.current?.sendSubtitle(payload);
+    },
+    [pairedTv.tvConnected]
+  );
+
+  // Sync shield state whenever blackout or cover/audio changes
+  const syncShieldToPairedTv = useCallback(
+    (hidden: boolean, nextAudio: AudioLevelMode) => {
+      if (!pairedTv.tvConnected) return;
+      pairClientRef.current?.sendShield({
+        hidden,
+        coverMode: state.settings.coverMode,
+        coverUrl: resolveCoverUrl(),
+        audioLevel: nextAudio,
+      });
+    },
+    [pairedTv.tvConnected, resolveCoverUrl, state.settings.coverMode]
+  );
+
+  const activeDeviceRef = useRef(activeDevice);
+  activeDeviceRef.current = activeDevice;
+
+  useEffect(() => {
+    if (tvMode) return;
     if (!lgClientRef.current) {
       lgClientRef.current = new LgWebOsConnection(
         (status, detail) => {
@@ -211,11 +559,19 @@ export function App() {
       );
     }
 
-    lgClientRef.current.connect(activeDevice);
+    lgClientRef.current.connect(activeDeviceRef.current);
     return () => {
       lgClientRef.current?.disconnect();
     };
-  }, [activeDevice]);
+  }, [
+    tvMode,
+    activeDevice.id,
+    activeDevice.mode,
+    activeDevice.ip,
+    activeDevice.port,
+    activeDevice.useTls,
+    activeDevice.bridgeUrl,
+  ]);
 
   useEffect(() => {
     if (audioPreviewEnabled) {
@@ -240,7 +596,9 @@ export function App() {
     const durationSeconds = Math.max(1, sess.elapsed);
     const event: BlackoutEvent = {
       id: `evt-${Date.now()}`,
-      tvName: activeDevice.name,
+      tvName: pairedTv.tvConnected && pairedTv.roomCode
+        ? `تلفاز QR #${pairedTv.roomCode}`
+        : activeDevice.name,
       triggerType: sess.triggerType,
       plannedSeconds: sess.plannedSeconds,
       startedAt: sess.startedAt,
@@ -254,7 +612,7 @@ export function App() {
       history: [event, ...prev.history].slice(0, 50),
     }));
     activeSessionRef.current = null;
-  }, [activeDevice.name, sceneMode, state.settings.coverMode]);
+  }, [activeDevice.name, pairedTv.roomCode, pairedTv.tvConnected, sceneMode, state.settings.coverMode]);
 
   const triggerHaptic = useCallback(() => {
     if (state.settings.hapticFeedback && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -262,12 +620,26 @@ export function App() {
     }
   }, [state.settings.hapticFeedback]);
 
+  const resolveCastCoverUrl = useCallback((): string => {
+    if (state.settings.coverMode === 'preset') {
+      const preset =
+        SHIELD_PRESETS.find((p) => p.id === state.settings.selectedPresetId) ??
+        SHIELD_PRESETS[0];
+      if (/^https?:\/\//i.test(preset.src)) return preset.src;
+      return `${window.location.origin}${preset.src.startsWith('/') ? '' : '/'}${preset.src}`;
+    }
+    return `${window.location.origin}/shield-black.png`;
+  }, [state.settings.coverMode, state.settings.selectedPresetId]);
+
   const hideScreen = useCallback(
     (
       triggerType: 'manual' | 'timed',
       plannedSeconds: number | null = null,
       audioBehaviorOverride?: EmergencyAudioBehavior
     ) => {
+      if (activeSessionRef.current) {
+        commitSessionToHistory();
+      }
       triggerHaptic();
       setScreenHidden(true);
       setElapsedSeconds(0);
@@ -277,12 +649,13 @@ export function App() {
       let nextLevel = audioLevel;
       if (behavior === 'mute') {
         nextLevel = 'muted';
-        lgClientRef.current?.sendMuteState(activeDevice, true);
+        void lgClientRef.current?.sendMuteState(activeDevice, true);
       } else if (behavior === 'soft_fade') {
         nextLevel = 'soft';
-        lgClientRef.current?.sendMuteState(activeDevice, false);
+        void lgClientRef.current?.sendMuteState(activeDevice, false);
       }
       setAudioLevel(nextLevel);
+      syncShieldToPairedTv(true, nextLevel);
 
       activeSessionRef.current = {
         startedAt: new Date().toLocaleTimeString('ar-EG', {
@@ -297,9 +670,24 @@ export function App() {
         wasMuted: nextLevel !== 'normal',
       };
 
-      lgClientRef.current?.sendScreenState(activeDevice, true);
+      void lgClientRef.current
+        ?.sendScreenState(activeDevice, true, resolveCastCoverUrl())
+        .then((res) => {
+          if (res && !res.ok) {
+            setConnectionStatus('error');
+            setConnectionDetail(res.message);
+          }
+        });
     },
-    [activeDevice, audioLevel, state.settings.emergencyAudioBehavior, triggerHaptic]
+    [
+      activeDevice,
+      audioLevel,
+      commitSessionToHistory,
+      resolveCastCoverUrl,
+      state.settings.emergencyAudioBehavior,
+      syncShieldToPairedTv,
+      triggerHaptic,
+    ]
   );
 
   const restoreScreen = useCallback(() => {
@@ -309,13 +697,28 @@ export function App() {
     setElapsedSeconds(0);
     commitSessionToHistory();
 
+    let nextAudio = audioLevel;
     if (state.settings.emergencyAudioBehavior !== 'keep') {
+      nextAudio = 'normal';
       setAudioLevel('normal');
-      lgClientRef.current?.sendMuteState(activeDevice, false);
+      void lgClientRef.current?.sendMuteState(activeDevice, false);
     }
+    syncShieldToPairedTv(false, nextAudio);
 
-    lgClientRef.current?.sendScreenState(activeDevice, false);
-  }, [activeDevice, commitSessionToHistory, state.settings.emergencyAudioBehavior, triggerHaptic]);
+    void lgClientRef.current?.sendScreenState(activeDevice, false).then((res) => {
+      if (res && !res.ok) {
+        setConnectionStatus('error');
+        setConnectionDetail(res.message);
+      }
+    });
+  }, [
+    activeDevice,
+    audioLevel,
+    commitSessionToHistory,
+    state.settings.emergencyAudioBehavior,
+    syncShieldToPairedTv,
+    triggerHaptic,
+  ]);
 
   const handleToggleScreen = useCallback(() => {
     if (screenHidden) {
@@ -324,6 +727,9 @@ export function App() {
       hideScreen('manual', null);
     }
   }, [hideScreen, restoreScreen, screenHidden]);
+
+  // Real Bluetooth Controller detection + customizable Hajb shortcut
+  const gamepad = useGamepad(state.settings.controllerShieldCombo, handleToggleScreen);
 
   useEffect(() => {
     if (!screenHidden) return;
@@ -337,18 +743,20 @@ export function App() {
       });
       setRemainingSeconds((prev) => {
         if (prev === null) return null;
-        if (prev <= 1) {
-          restoreScreen();
-          return null;
-        }
-        return prev - 1;
+        return Math.max(0, prev - 1);
       });
     }, 1000);
     return () => clearInterval(id);
-  }, [restoreScreen, screenHidden]);
+  }, [screenHidden]);
 
   useEffect(() => {
-    if (!state.settings.keyboardShortcut) return;
+    if (screenHidden && remainingSeconds === 0) {
+      restoreScreen();
+    }
+  }, [remainingSeconds, restoreScreen, screenHidden]);
+
+  useEffect(() => {
+    if (tvMode || !state.settings.keyboardShortcut) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -359,19 +767,24 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleScreen, state.settings.keyboardShortcut]);
+  }, [handleToggleScreen, state.settings.keyboardShortcut, tvMode]);
 
   const handleSetAudioLevel = (lvl: AudioLevelMode) => {
     setAudioLevel(lvl);
     if (activeSessionRef.current && lvl !== 'normal') {
       activeSessionRef.current.wasMuted = true;
     }
+    syncShieldToPairedTv(screenHidden, lvl);
     lgClientRef.current?.sendMuteState(activeDevice, lvl === 'muted');
   };
 
   const handleMuteWithSubtitles = () => {
     setAudioLevel('muted');
-    lgClientRef.current?.sendMuteState(activeDevice, true);
+    if (activeSessionRef.current) {
+      activeSessionRef.current.wasMuted = true;
+    }
+    syncShieldToPairedTv(screenHidden, 'muted');
+    void lgClientRef.current?.sendMuteState(activeDevice, true);
     if (!state.settings.subtitlesEnabled) {
       setState((prev) => ({
         ...prev,
@@ -438,13 +851,39 @@ export function App() {
     }
   };
 
-  const handlePairDiscoveredTv = (discovered: DiscoveredTv, mode: ConnectionMode) => {
+  const handlePairDiscoveredTv = (
+    discovered: DiscoveredTv,
+    mode: ConnectionMode,
+    bridgeUrlOverride?: string
+  ) => {
     const existing = state.devices.find(
-      (d) => d.ip === discovered.ip && d.platform === discovered.platform
+      (d) =>
+        (discovered.source === 'cast_sdk' && d.mode === 'cast_sdk') ||
+        (d.ip === discovered.ip && d.platform === discovered.platform)
     );
     if (existing) {
-      setState((prev) => ({ ...prev, activeDeviceId: existing.id }));
-      setActiveTab('remote');
+      setState((prev) => ({
+        ...prev,
+        devices: prev.devices.map((d) =>
+          d.id === existing.id
+            ? {
+                ...d,
+                name: discovered.name,
+                model: discovered.model,
+                port: discovered.port,
+                useTls: Boolean(discovered.useTls),
+                mode,
+                bridgeUrl: bridgeUrlOverride || d.bridgeUrl,
+                supportsZeroCut: discovered.supportsZeroCut,
+                supportsOverlayImage: discovered.supportsOverlayImage,
+                supportsLiveSubtitles: discovered.supportsLiveSubtitles,
+              }
+            : d
+        ),
+        activeDeviceId: existing.id,
+      }));
+      setActiveTab('shield');
+      setShieldSubTab('remote');
       return;
     }
 
@@ -456,10 +895,10 @@ export function App() {
       platform: discovered.platform,
       ip: discovered.ip,
       port: discovered.port,
-      useTls: false,
+      useTls: Boolean(discovered.useTls),
       clientKey: '',
       mode,
-      bridgeUrl: 'http://localhost:3456',
+      bridgeUrl: bridgeUrlOverride || 'http://localhost:3456',
       supportsZeroCut: discovered.supportsZeroCut,
       supportsOverlayImage: discovered.supportsOverlayImage,
       supportsLiveSubtitles: discovered.supportsLiveSubtitles,
@@ -470,21 +909,37 @@ export function App() {
       devices: [newDevice, ...prev.devices],
       activeDeviceId: newDevice.id,
     }));
+    setActiveTab('shield');
+    setShieldSubTab('remote');
   };
+
+  // Dedicated full-screen TV Receiver view (`/?mode=tv`)
+  if (tvMode) {
+    return (
+      <TvReceiverView
+        onExitTvMode={() => {
+          setTvMode(false);
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.delete('mode');
+          window.history.replaceState({}, '', nextUrl.toString());
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-neutral-50 dark:bg-[#050506] text-neutral-900 dark:text-neutral-100 pb-20 md:pb-0">
       {/* Top Navigation Bar — 3-Zone Contract */}
-      <header className="sticky top-0 z-30 h-14 sm:h-16 px-4 sm:px-8 bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-30 h-14 sm:h-16 px-4 sm:px-8 bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-6">
         <a
           href="#top"
           onClick={(e) => {
             e.preventDefault();
-            setActiveTab('remote');
+            setActiveTab('live');
           }}
           className="text-xl font-bold tracking-tight text-neutral-900 dark:text-white whitespace-nowrap shrink-0"
         >
-          حجب
+          يلا عربي
         </a>
 
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium" aria-label="التنقل الرئيسي">
@@ -522,76 +977,45 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content */}
+      {/* Main Workspace */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-8 py-6 sm:py-8">
-        {activeTab === 'remote' && (
-          <EmergencyRemoteView
-            devices={state.devices}
-            activeDevice={activeDevice}
-            onSelectDevice={(id) => setState((prev) => ({ ...prev, activeDeviceId: id }))}
-            connectionStatus={connectionStatus}
-            connectionDetail={connectionDetail}
-            screenHidden={screenHidden}
-            audioLevel={audioLevel}
-            elapsedSeconds={elapsedSeconds}
-            remainingSeconds={remainingSeconds}
-            sceneMode={sceneMode}
-            onChangeSceneMode={setSceneMode}
-            audioPreviewEnabled={audioPreviewEnabled}
-            onToggleAudioPreview={() => setAudioPreviewEnabled((v) => !v)}
+        {activeTab === 'live' && (
+          <LiveTranslatorView
             settings={state.settings}
-            onSwitchSessionProfile={handleSwitchSessionProfile}
-            onChangeAudioBehavior={(behavior: EmergencyAudioBehavior) =>
-              setState((prev) => ({
-                ...prev,
-                settings: { ...prev.settings, emergencyAudioBehavior: behavior },
-              }))
-            }
-            onChangeCoverMode={(mode) =>
-              setState((prev) => ({
-                ...prev,
-                settings: { ...prev.settings, coverMode: mode },
-              }))
-            }
-            onChangeProfanityMode={(mode) =>
-              setState((prev) => ({
-                ...prev,
-                settings: { ...prev.settings, profanityMode: mode },
-              }))
-            }
-            onToggleAiTranslation={() =>
-              setState((prev) => ({
-                ...prev,
-                settings: {
-                  ...prev.settings,
-                  aiLiveTranslationEnabled: !prev.settings.aiLiveTranslationEnabled,
-                },
-              }))
-            }
-            onActivateScenario={handleActivateScenario}
-            onToggleSubtitles={() =>
-              setState((prev) => ({
-                ...prev,
-                settings: {
-                  ...prev.settings,
-                  subtitlesEnabled: !prev.settings.subtitlesEnabled,
-                },
-              }))
-            }
+            onUpdateSettings={(next) => setState((prev) => ({ ...prev, settings: next }))}
+            pairedTv={pairedTv}
+            gamepad={gamepad}
+            geminiConfigured={geminiConfigured}
+            screenHidden={screenHidden}
             onToggleScreen={handleToggleScreen}
-            onTimedHide={(sec) => hideScreen('timed', sec)}
-            onExtendTimer={(extra) =>
-              setRemainingSeconds((prev) => (prev !== null ? prev + extra : extra))
-            }
-            onSetAudioLevel={handleSetAudioLevel}
-            onMuteWithSubtitles={handleMuteWithSubtitles}
-            onNavigateToSetup={() => setActiveTab('tv')}
-            onNavigateToSettings={() => setActiveTab('settings')}
+            onSendSubtitleToTv={handleSendSubtitleToTv}
+            onNavigateTab={(tab) => setActiveTab(tab)}
+          />
+        )}
+
+        {activeTab === 'setup' && (
+          <ReadinessHubView
+            settings={state.settings}
+            onUpdateSettings={(next) => setState((prev) => ({ ...prev, settings: next }))}
+            pairedTv={pairedTv}
+            gamepad={gamepad}
+            onNavigateTab={(tab) => setActiveTab(tab)}
+          />
+        )}
+
+        {activeTab === 'packs' && (
+          <LanguagePacksView
+            settings={state.settings}
+            onUpdateSettings={(next) => setState((prev) => ({ ...prev, settings: next }))}
           />
         )}
 
         {activeTab === 'tv' && (
-          <TvPairingView
+          <TvAppHubView
+            pairedTv={pairedTv}
+            onOpenQrScanner={() => setQrModalOpen(true)}
+            onJoinRoomCode={handleJoinRoomCode}
+            onDisconnectPair={handleDisconnectPair}
             devices={state.devices}
             activeDeviceId={state.activeDeviceId}
             connectionStatus={connectionStatus}
@@ -609,6 +1033,7 @@ export function App() {
             onDeleteDevice={(id) =>
               setState((prev) => {
                 const remaining = prev.devices.filter((d) => d.id !== id);
+                if (remaining.length === 0) return prev;
                 return {
                   ...prev,
                   devices: remaining,
@@ -618,47 +1043,157 @@ export function App() {
               })
             }
             onReconnect={(device) => lgClientRef.current?.connect(device)}
+            onUpdateDevice={(updated) =>
+              setState((prev) => ({
+                ...prev,
+                devices: prev.devices.map((d) => (d.id === updated.id ? updated : d)),
+              }))
+            }
             onRunQuickTest={() => {
               hideScreen('timed', 2);
-              setActiveTab('remote');
+              setActiveTab('shield');
+              setShieldSubTab('remote');
             }}
           />
         )}
 
-        {activeTab === 'settings' && (
-          <SettingsView
-            settings={state.settings}
-            isDark={isDark}
-            onToggleTheme={() => setIsDark((d) => !d)}
-            onUpdateSettings={(next) =>
-              setState((prev) => ({ ...prev, settings: next }))
-            }
-            onResetDefaults={() => {
-              setScreenHidden(false);
-              setAudioLevel('normal');
-              setRemainingSeconds(null);
-              setState({
-                devices: DEFAULT_DEVICES,
-                activeDeviceId: DEFAULT_DEVICES[0].id,
-                history: [],
-                settings: DEFAULT_SETTINGS,
-              });
-            }}
-          />
-        )}
+        {activeTab === 'shield' && (
+          <div className="space-y-5">
+            {/* Sub-tabs inside integrated «حجب» module */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 dark:border-neutral-800 pb-3">
+              <div>
+                <h1 className="text-xl font-bold tracking-tight text-neutral-900 dark:text-white">
+                  درع «حجب» للطوارئ
+                </h1>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  إعتام فوري أو غطاء 16:9 على التلفاز، خفض الصوت، وضع المجلس/الأطفال، وسجل الجلسات.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {SHIELD_SUBTABS.map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setShieldSubTab(sub.id)}
+                    className={`min-h-[38px] px-3.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer ${
+                      shieldSubTab === sub.id
+                        ? 'bg-neutral-900 dark:bg-white border-neutral-900 dark:border-white text-white dark:text-neutral-950'
+                        : 'bg-white dark:bg-[#0c0c0e] border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-        {activeTab === 'history' && (
-          <HistoryView
-            history={state.history}
-            onClearHistory={() => setState((prev) => ({ ...prev, history: [] }))}
-          />
+            {shieldSubTab === 'remote' && (
+              <EmergencyRemoteView
+                devices={state.devices}
+                activeDevice={activeDevice}
+                onSelectDevice={(id) => setState((prev) => ({ ...prev, activeDeviceId: id }))}
+                connectionStatus={connectionStatus}
+                connectionDetail={connectionDetail}
+                screenHidden={screenHidden}
+                audioLevel={audioLevel}
+                elapsedSeconds={elapsedSeconds}
+                remainingSeconds={remainingSeconds}
+                sceneMode={sceneMode}
+                onChangeSceneMode={setSceneMode}
+                audioPreviewEnabled={audioPreviewEnabled}
+                onToggleAudioPreview={() => setAudioPreviewEnabled((v) => !v)}
+                settings={state.settings}
+                onSwitchSessionProfile={handleSwitchSessionProfile}
+                onChangeAudioBehavior={(behavior: EmergencyAudioBehavior) =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: { ...prev.settings, emergencyAudioBehavior: behavior },
+                  }))
+                }
+                onChangeCoverMode={(mode) =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: { ...prev.settings, coverMode: mode },
+                  }))
+                }
+                onChangeProfanityMode={(mode) =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: { ...prev.settings, profanityMode: mode },
+                  }))
+                }
+                onToggleAiTranslation={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      aiLiveTranslationEnabled: !prev.settings.aiLiveTranslationEnabled,
+                    },
+                  }))
+                }
+                geminiConfigured={geminiConfigured}
+                onActivateScenario={handleActivateScenario}
+                onToggleSubtitles={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    settings: {
+                      ...prev.settings,
+                      subtitlesEnabled: !prev.settings.subtitlesEnabled,
+                    },
+                  }))
+                }
+                onToggleScreen={handleToggleScreen}
+                onTimedHide={(sec) => hideScreen('timed', sec)}
+                onExtendTimer={(extra) =>
+                  setRemainingSeconds((prev) => (prev !== null ? prev + extra : extra))
+                }
+                onSetAudioLevel={handleSetAudioLevel}
+                onMuteWithSubtitles={handleMuteWithSubtitles}
+                onNavigateToSetup={() => setActiveTab('tv')}
+                onNavigateToSettings={() => setShieldSubTab('settings')}
+              />
+            )}
+
+            {shieldSubTab === 'settings' && (
+              <SettingsView
+                settings={state.settings}
+                geminiConfigured={geminiConfigured}
+                isDark={isDark}
+                onToggleTheme={() => setIsDark((d) => !d)}
+                onUpdateSettings={(next) =>
+                  setState((prev) => ({ ...prev, settings: next }))
+                }
+                onResetDefaults={() => {
+                  activeSessionRef.current = null;
+                  setScreenHidden(false);
+                  setAudioLevel('normal');
+                  setElapsedSeconds(0);
+                  setRemainingSeconds(null);
+                  setAudioPreviewEnabled(false);
+                  setState({
+                    devices: DEFAULT_DEVICES,
+                    activeDeviceId: DEFAULT_DEVICES[0].id,
+                    history: [],
+                    settings: DEFAULT_SETTINGS,
+                  });
+                }}
+              />
+            )}
+
+            {shieldSubTab === 'history' && (
+              <HistoryView
+                history={state.history}
+                onClearHistory={() => setState((prev) => ({ ...prev, history: [] }))}
+              />
+            )}
+          </div>
         )}
       </main>
 
-      {/* Mobile Bottom Thumb-Zone Navigation Bar */}
+      {/* Mobile Bottom Thumb-Zone Navigation Bar (5 Tabs) */}
       <nav
         aria-label="شريط التنقل للجوال"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 grid grid-cols-4 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 grid grid-cols-5 items-center"
       >
         {NAV_TABS.map((tab) => {
           const Icon = tab.icon;
@@ -675,13 +1210,23 @@ export function App() {
               }`}
             >
               <Icon className="w-5 h-5" aria-hidden="true" />
-              <span className="text-[11px] font-medium whitespace-nowrap">
-                {tab.label}
+              <span className="text-[10px] font-medium whitespace-nowrap">
+                {tab.mobileLabel}
               </span>
             </button>
           );
         })}
       </nav>
+
+      <QrScannerModal
+        isOpen={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        onCodeDetected={(code) => {
+          handleJoinRoomCode(code);
+          setActiveTab('tv');
+        }}
+      />
+
       <OfflineIndicator />
     </div>
   );

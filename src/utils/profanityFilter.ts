@@ -30,7 +30,7 @@ export const SUDANESE_CATEGORY_REPLACEMENTS: Record<ProfanityCategory, string[]>
     'المكيف فصل',
     'الشبكة وقعت',
     'العداد ضرب',
-    'أمش اقعد في الضل',
+    'امشي اقعد في الضل',
     'هسي بنفصل ليك الواي فاي',
     'شغلة جايطة ساي',
   ],
@@ -45,7 +45,7 @@ export const DEFAULT_FUNNY_REPLACEMENTS: string[] = [
   'بنزين مغشوش',
   'بطاريات مضروبة',
   'يا أبو المشاكل',
-  'أمش اقعد في الضل',
+  'امشي اقعد في الضل',
   'هسي بنفصل ليك الواي فاي',
   'العداد ضرب',
   'حركات أفلام قديمة',
@@ -60,24 +60,24 @@ export const CATEGORY_LABELS_AR: Record<ProfanityCategory, string> = {
 
 const CATEGORY_RULES: { category: ProfanityCategory; regex: RegExp }[] = [
   {
-    category: 'sexual_explicit',
-    regex:
-      /\b(sex(?:ual|y)?|porn(?:o|ography)?|nude(?:s)?|naked|strip(?:per|club)?|hooker(?:s)?|whore(?:s)?|slut(?:s|ty)?|hoe(?:s)?|pimp(?:ing)?|bitch(?:es|ing|y)?|cock(?:sucker)?|dick(?:head|s)?|pussy|tits|boobs|ass(?:hole|es)?|horny|bang(?:ing)?|screw(?:ed|ing)?|blowjob|make\s+out|one\s+night\s+stand|nsfw|milf|thot|orgasm|erotic|prostitute|brothel)\b|(?:جنس|عاري|سكس|دعارة|عاهرة|مومس)/gi,
-  },
-  {
-    category: 'drugs_contraband',
-    regex:
-      /\b(weed|cocaine|coke|meth|heroin|crack|joint|blunt|stoned|high\s+af|drunk|wasted|booze|vodka|whiskey|tequila|beer|liquor|dealer|cartel|dope|narcotics|pills|overdose|smuggle|stash)\b|(?:مخدرات|حشيش|خمر|كحول|سكران|كوكايين)/gi,
-  },
-  {
     category: 'insults_profanity',
     regex:
-      /\b(fuck(?:ing|ed|er|ers|s|wit)?|motherfucker(?:s)?|mf|stfu|wtf|af|bullshit|bs|shit(?:ty|ting|head|s)?|bastard(?:s)?|cunt(?:s)?|douche(?:bag)?|idiot(?:s)?|moron(?:s)?|loser(?:s)?|scumbag|jerk|prick|retard(?:ed)?|son\s+of\s+a\s+bitch|sob)\b|(?:يلعن|ابن الكلب|حمار|غبي|تافه|زفت|حقير|سافل|كلب|نذل|واطي)/gi,
+      /\b(son\s+of\s+a\s+bitch|motherfucker(?:s)?|piece\s+of\s+shit|what\s+the\s+fuck|holy\s+shit|dumbass(?:es)?|jackass(?:es)?|smartass(?:es)?|badass(?:es)?|fuck(?:ing|ed|er|ers|s|wit)?|mf|stfu|wtf|af|bullshit|bs|shit(?:ty|ting|head|s)?|bastard(?:s)?|cunt(?:s)?|douche(?:bag)?|idiot(?:s)?|moron(?:s)?|loser(?:s)?|scumbag|jerk(?:\s+off)?|prick|retard(?:ed)?|sob)\b|(?:يلعن|ابن الكلب|حمار|غبي|تافه|زفت|حقير|سافل|كلب|نذل|واطي)/gi,
   },
   {
     category: 'anger_threats',
     regex:
-      /\b(damn(?:it)?|hell|crap|piss(?:ed)?\s*off|shut\s+up|go\s+to\s+hell|kill\s+you|waste\s+him|screw\s+you|suck\s+it)\b|(?:تباً|لعنة|انقلع|اخرس)/gi,
+      /\b(go\s+to\s+hell|piss(?:ed)?\s*off|shut\s+up|kill\s+you|waste\s+him|screw\s+you|suck\s+it|piece\s+of\s+crap|god\s*damn(?:it)?|damn(?:it)?|hell|crap)\b|(?:تباً|لعنة|انقلع|اخرس)/gi,
+  },
+  {
+    category: 'sexual_explicit',
+    regex:
+      /\b(one\s+night\s+stand|make\s+out|strip\s+club|sex(?:ual|y)?|porn(?:o|ography)?|nude(?:s)?|naked|strip(?:per)?|hooker(?:s)?|whore(?:s)?|slut(?:s|ty)?|hoe(?:s)?|pimp(?:ing)?|bitch(?:es|ing|y)?|cock(?:sucker)?|dick(?:head|s)?|pussy|tits|boobs|ass(?:hole|es)?|horny|bang(?:ing)?|screw(?:ed|ing)?|blowjob|nsfw|milf|thot|orgasm|erotic|prostitute|brothel)\b|(?:جنس|عاري|سكس|دعارة|عاهرة|مومس)/gi,
+  },
+  {
+    category: 'drugs_contraband',
+    regex:
+      /\b(high\s+af|weed|cocaine|coke|meth|heroin|crack|joint|blunt|stoned|drunk|wasted|booze|vodka|whiskey|tequila|beer|liquor|dealer|cartel|dope|narcotics|pills|overdose|smuggle|stash)\b|(?:مخدرات|حشيش|خمر|كحول|سكران|كوكايين)/gi,
   },
 ];
 
@@ -125,7 +125,7 @@ export const GTA_CHASE_DIALOGUES: PresetGameDialogue[] = [
   {
     speaker: 'راديو البوليس',
     english: 'Pull over the vehicle right now! This is your final warning.',
-    arabicBase: 'أقيف بالعربية على اليمين هسي! ده آخر تحذير ليكم طوالي.',
+    arabicBase: 'أقيف بالعربية على اليمين هسي! ده آخر كلام ليكم طوالي.',
     slots: [],
   },
   {
@@ -207,7 +207,10 @@ export function filterAndTranslateText(
     });
   }
 
-  const cleanedCustom = customBlockedWords.map((w) => w.trim()).filter(Boolean);
+  const cleanedCustom = customBlockedWords
+    .map((w) => w.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
   if (cleanedCustom.length > 0) {
     const customPattern = new RegExp(
       cleanedCustom.map((w) => escapeRegExp(w)).join('|'),

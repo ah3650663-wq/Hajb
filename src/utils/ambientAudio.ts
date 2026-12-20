@@ -21,6 +21,9 @@ class AmbientAudioEngine {
     if (!AudioCtx) return;
 
     this.ctx = new AudioCtx();
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.getTargetGain();
     this.masterGain.connect(this.ctx.destination);
@@ -31,7 +34,12 @@ class AmbientAudioEngine {
     let step = 0;
 
     const triggerNote = () => {
-      if (!this.ctx || !this.masterGain || !this.isPlaying) return;
+      if (!this.ctx || !this.masterGain || !this.isPlaying || this.ctx.state === 'closed') {
+        return;
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
       const osc = this.ctx.createOscillator();
       const noteGain = this.ctx.createGain();
       osc.type = mode === 'game' ? 'triangle' : 'sine';
@@ -55,7 +63,10 @@ class AmbientAudioEngine {
 
   setAudioLevel(mode: AudioLevelMode) {
     this.levelMode = mode;
-    if (this.masterGain && this.ctx) {
+    if (this.masterGain && this.ctx && this.ctx.state !== 'closed') {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
       // Smooth 0.45s fade transition so volume never cuts harshly
       this.masterGain.gain.setTargetAtTime(
         this.getTargetGain(),
@@ -68,11 +79,13 @@ class AmbientAudioEngine {
   stop() {
     this.isPlaying = false;
     if (this.intervalId !== null) {
-      clearInterval(this.intervalId);
+      window.clearInterval(this.intervalId);
       this.intervalId = null;
     }
     if (this.ctx) {
-      this.ctx.close().catch(() => {});
+      if (this.ctx.state !== 'closed') {
+        this.ctx.close().catch(() => {});
+      }
       this.ctx = null;
       this.masterGain = null;
     }

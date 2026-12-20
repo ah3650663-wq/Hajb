@@ -15,13 +15,14 @@ export default defineConfig({
         'pwa-192x192.png',
         'pwa-512x512.png',
         'pwa-maskable-512x512.png',
+        'shield-black.png',
       ],
       manifest: {
         id: '/',
-        name: 'حجب — زر الطوارئ للشاشة',
-        short_name: 'حجب',
+        name: 'يلا عربي — تعريب الألعاب ودرع حجب',
+        short_name: 'يلا عربي',
         description:
-          'زر طوارئ على جوالك لإعتام شاشة التلفزيون فوراً مع استمرار اللعب والترجمة السودانية الحية.',
+          'منصة مجانية لتعريب ألعاب PlayStation وXbox لحظياً بلهجات عربية متعددة مع ربط التلفاز بـ QR وميزة حجب للطوارئ.',
         theme_color: '#050506',
         background_color: '#050506',
         display: 'standalone',

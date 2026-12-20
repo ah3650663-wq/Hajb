@@ -25,7 +25,7 @@ function compressToTvDataUrl(
   img: HTMLImageElement,
   originalWidth: number,
   originalHeight: number
-): string {
+): string | null {
   const maxWidth = 1920;
   const maxHeight = 1080;
   const scale = Math.min(1, maxWidth / originalWidth, maxHeight / originalHeight);
@@ -36,12 +36,20 @@ function compressToTvDataUrl(
   canvas.width = targetW;
   canvas.height = targetH;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return img.src;
+  if (!ctx) return null;
 
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, targetW, targetH);
   ctx.drawImage(img, 0, 0, targetW, targetH);
-  return canvas.toDataURL('image/jpeg', 0.88);
+
+  let dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+  if (dataUrl.length > 900_000) {
+    dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+  }
+  if (!dataUrl || dataUrl === 'data:,') {
+    return null;
+  }
+  return dataUrl;
 }
 
 export function validateShieldImageFile(file: File): Promise<ImageValidationResult> {
@@ -111,6 +119,14 @@ export function validateShieldImageFile(file: File): Promise<ImageValidationResu
 
       const optimizedDataUrl = compressToTvDataUrl(img, width, height);
       URL.revokeObjectURL(objectUrl);
+
+      if (!optimizedDataUrl) {
+        resolve({
+          ok: false,
+          error: 'تعذر معالجة الصورة داخل المتصفح. جرّب حفظها بصيغة JPG أو PNG وإعادة الرفع.',
+        });
+        return;
+      }
 
       resolve({
         ok: true,

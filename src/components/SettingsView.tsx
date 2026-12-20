@@ -33,6 +33,7 @@ import {
 
 interface SettingsViewProps {
   settings: HajbSettings;
+  geminiConfigured: boolean | null;
   isDark: boolean;
   onToggleTheme: () => void;
   onUpdateSettings: (next: HajbSettings) => void;
@@ -41,6 +42,7 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
+  geminiConfigured,
   isDark,
   onToggleTheme,
   onUpdateSettings,
@@ -51,15 +53,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
   const [newWord, setNewWord] = useState('');
   const [newBlockedWord, setNewBlockedWord] = useState('');
+  const [wordFeedback, setWordFeedback] = useState<string | null>(null);
   const [copiedAppUrl, setCopiedAppUrl] = useState(false);
 
   const handleCopyAppUrl = async () => {
+    const url = window.location.origin;
     try {
-      await navigator.clipboard.writeText(window.location.origin);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = url;
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.focus();
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
       setCopiedAppUrl(true);
       window.setTimeout(() => setCopiedAppUrl(false), 2500);
     } catch {
-      // Ignore clipboard failures in restricted frames
+      // Ignore clipboard failures
     }
   };
 
@@ -103,17 +119,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleAddFunnyWord = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = newWord.trim();
-    if (!cleaned) return;
-    if (!settings.customFunnyWords.includes(cleaned)) {
-      onUpdateSettings({
-        ...settings,
-        customFunnyWords: [cleaned, ...settings.customFunnyWords],
-      });
+    if (!cleaned) {
+      setWordFeedback('اكتب عبارة سودانية بديلة أولاً.');
+      return;
     }
+    if (settings.customFunnyWords.includes(cleaned)) {
+      setWordFeedback('هذه العبارة موجودة مسبقاً في القائمة.');
+      return;
+    }
+    setWordFeedback(null);
+    onUpdateSettings({
+      ...settings,
+      customFunnyWords: [cleaned, ...settings.customFunnyWords],
+    });
     setNewWord('');
   };
 
   const handleRemoveFunnyWord = (word: string) => {
+    setWordFeedback(null);
     onUpdateSettings({
       ...settings,
       customFunnyWords: settings.customFunnyWords.filter((w) => w !== word),
@@ -123,13 +146,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleAddBlockedWord = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = newBlockedWord.trim().toLowerCase();
-    if (!cleaned) return;
-    if (!settings.customBlockedWords.includes(cleaned)) {
-      onUpdateSettings({
-        ...settings,
-        customBlockedWords: [cleaned, ...settings.customBlockedWords],
-      });
+    if (!cleaned) {
+      setWordFeedback('اكتب الكلمة المراد حظرها أولاً.');
+      return;
     }
+    if (settings.customBlockedWords.includes(cleaned)) {
+      setWordFeedback('الكلمة محظورة بالفعل في القائمة.');
+      return;
+    }
+    setWordFeedback(null);
+    onUpdateSettings({
+      ...settings,
+      customBlockedWords: [cleaned, ...settings.customBlockedWords],
+    });
     setNewBlockedWord('');
   };
 
@@ -316,7 +345,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,.jpg,.jpeg,.png,.webp,.avif,.bmp"
+              accept="image/*,.jpg,.jpeg,.png,.webp,.avif,.bmp"
               onChange={handleImageUpload}
               className="hidden"
             />
@@ -397,16 +426,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => toggleFlag('aiLiveTranslationEnabled')}
+            onClick={() => {
+              if (geminiConfigured === false) {
+                setWordFeedback(
+                  'مفتاح GEMINI_API_KEY غير مضاف في Secrets على الخادم، لذلك يعمل التطبيق بالفلتر السوداني المحلي بدون أخطاء.'
+                );
+                return;
+              }
+              setWordFeedback(null);
+              toggleFlag('aiLiveTranslationEnabled');
+            }}
             className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl border transition-colors whitespace-nowrap ${
-              settings.aiLiveTranslationEnabled
+              geminiConfigured === true && settings.aiLiveTranslationEnabled
                 ? 'border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                 : 'border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
             <span>
-              {settings.aiLiveTranslationEnabled
+              {geminiConfigured === false
+                ? 'الفلتر السوداني المحلي (بدون مفتاح Gemini)'
+                : settings.aiLiveTranslationEnabled
                 ? 'ترجمة Gemini الحية مفعّلة'
                 : 'تفعيل ترجمة Gemini الحية'}
             </span>
@@ -491,6 +531,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span>إضافة بديل</span>
               </button>
             </form>
+
+            <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+              <span>
+                {settings.customFunnyWords.length > 0
+                  ? `عدد البدائل الحالية: ${settings.customFunnyWords.length}`
+                  : 'تم مسح البدائل المخصصة — تُستخدم البدائل الافتراضية تلقائياً'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setWordFeedback(null);
+                  onUpdateSettings({
+                    ...settings,
+                    customFunnyWords: DEFAULT_FUNNY_REPLACEMENTS,
+                  });
+                }}
+                className="text-emerald-600 dark:text-emerald-400 hover:underline font-medium"
+              >
+                استعادة البدائل الافتراضية
+              </button>
+            </div>
+
+            {wordFeedback && (
+              <p className="text-xs text-amber-600 dark:text-amber-400">{wordFeedback}</p>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
               {(settings.customFunnyWords.length > 0
@@ -647,6 +712,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             role="switch"
+            aria-label="اهتزاز لمسي عند الضغط على زر الطوارئ"
             aria-checked={settings.hapticFeedback}
             onClick={() => toggleFlag('hapticFeedback')}
             className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
@@ -673,6 +739,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             role="switch"
+            aria-label="اختصار لوحة المفاتيح Space"
             aria-checked={settings.keyboardShortcut}
             onClick={() => toggleFlag('keyboardShortcut')}
             className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${

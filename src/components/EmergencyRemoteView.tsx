@@ -68,6 +68,7 @@ interface EmergencyRemoteViewProps {
   onChangeCoverMode: (mode: ShieldCoverMode) => void;
   onChangeProfanityMode: (mode: ProfanityFilterMode) => void;
   onToggleAiTranslation: () => void;
+  geminiConfigured: boolean | null;
   onActivateScenario: (scenario: ShieldScenarioId) => void;
   onToggleSubtitles: () => void;
   onToggleScreen: () => void;
@@ -104,6 +105,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
   onChangeCoverMode,
   onChangeProfanityMode,
   onToggleAiTranslation,
+  geminiConfigured,
   onActivateScenario,
   onToggleSubtitles,
   onToggleScreen,
@@ -115,6 +117,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
   onNavigateToSettings,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const blindOverlayRef = useRef<HTMLDivElement | null>(null);
   const sceneTimeRef = useRef<number>(4462);
   const [displayTimecode, setDisplayTimecode] = useState('01:14:22');
   const [gameScore, setGameScore] = useState(2480);
@@ -137,8 +140,16 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const topCustomRawRef = useRef<{ id: string; rawText: string; isGemini: boolean } | null>(null);
+  const pauseAutoRotateUntilRef = useRef<number>(0);
 
+  const effectiveAiActive = geminiConfigured === true && settings.aiLiveTranslationEnabled;
   const currentSubtitle = subtitleFeed[0];
+
+  useEffect(() => {
+    if (blindTouchMode) {
+      blindOverlayRef.current?.focus();
+    }
+  }, [blindTouchMode]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -160,6 +171,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
   useEffect(() => {
     if (!settings.subtitlesEnabled || micActive) return;
     const id = window.setInterval(() => {
+      if (Date.now() < pauseAutoRotateUntilRef.current) return;
       setDialogueIndex((prev) => (prev + 1) % GTA_CHASE_DIALOGUES.length);
     }, 4500);
     return () => clearInterval(id);
@@ -181,7 +193,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
     }
 
     const customTop = topCustomRawRef.current;
-    if (customTop && customTop.isGemini && settings.aiLiveTranslationEnabled) {
+    if (customTop && customTop.isGemini && effectiveAiActive) {
       let cancelled = false;
       setIsTranslating(true);
       setAiError(null);
@@ -248,8 +260,8 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
     });
   }, [
     dialogueIndex,
+    effectiveAiActive,
     micActive,
-    settings.aiLiveTranslationEnabled,
     settings.customBlockedWords,
     settings.customFunnyWords,
     settings.profanityMode,
@@ -371,6 +383,11 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
     if (!raw || isTranslating) return;
 
     setAiError(null);
+    if (!settings.subtitlesEnabled) {
+      onToggleSubtitles();
+    }
+    pauseAutoRotateUntilRef.current = Date.now() + 12000;
+
     const nowTime = new Date().toLocaleTimeString('ar-EG', {
       hour: '2-digit',
       minute: '2-digit',
@@ -378,7 +395,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
       hour12: false,
     });
 
-    if (settings.aiLiveTranslationEnabled) {
+    if (effectiveAiActive) {
       setIsTranslating(true);
       try {
         const res = await translateWithGemini({
@@ -456,7 +473,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
       onresult: (event: {
         results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }>;
       }) => void;
-      onerror: () => void;
+      onerror: (ev?: { error?: string }) => void;
       onend: () => void;
       start: () => void;
       stop: () => void;
@@ -477,7 +494,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
         hour12: false,
       });
 
-      if (settings.aiLiveTranslationEnabled && last.isFinal) {
+      if (effectiveAiActive && last.isFinal) {
         setIsTranslating(true);
         translateWithGemini({
           text: transcript,
@@ -526,8 +543,9 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
       setSubtitleFeed((feed) => [line, ...feed].slice(0, 4));
     };
 
-    recognition.onerror = () => {
+    recognition.onerror = (ev) => {
       setMicActive(false);
+      if (ev?.error === 'aborted' || ev?.error === 'no-speech') return;
       setMicError('تعذر تشغيل الميكروفون. تأكد من منح الإذن في المتصفح.');
     };
 
@@ -536,8 +554,13 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
     };
 
     recognitionRef.current = recognition;
-    recognition.start();
-    setMicActive(true);
+    try {
+      recognition.start();
+      setMicActive(true);
+    } catch {
+      setMicActive(false);
+      setMicError('تعذر بدء التقاط الميكروفون حالياً.');
+    }
   };
 
   useEffect(() => {
@@ -548,7 +571,11 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
 
   const statusText =
     connectionStatus === 'connected'
-      ? 'متصل تلقائياً عبر الواي فاي'
+      ? activeDevice.mode === 'cast_sdk'
+        ? 'متصل ومرتبط عبر Google Cast'
+        : 'متصل تلقائياً عبر الواي فاي'
+      : connectionStatus === 'connecting'
+      ? 'جاري الاتصال بالشاشة...'
       : connectionStatus === 'awaiting_pairing'
       ? 'بانتظار موافقة الشاشة'
       : connectionStatus === 'error'
@@ -567,16 +594,24 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
       {/* FULLSCREEN BLIND-TOUCH MODE OVERLAY */}
       {blindTouchMode && (
         <div
+          ref={blindOverlayRef}
           role="button"
           tabIndex={0}
           onClick={onToggleScreen}
           onKeyDown={(e) => {
+            if (e.code === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              setBlindTouchMode(false);
+              return;
+            }
             if (e.code === 'Space' || e.code === 'Enter') {
               e.preventDefault();
+              e.stopPropagation();
               onToggleScreen();
             }
           }}
-          className={`fixed inset-0 z-50 flex flex-col items-center justify-between p-6 select-none cursor-pointer transition-colors ${
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-between p-6 select-none cursor-pointer transition-colors outline-none ${
             screenHidden ? 'bg-emerald-950 text-emerald-50' : 'bg-[#050506] text-neutral-100'
           }`}
         >
@@ -1153,16 +1188,29 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={onToggleAiTranslation}
+                  onClick={() => {
+                    if (geminiConfigured === false) {
+                      setAiError(
+                        'مفتاح Gemini غير مفعّل على الخادم؛ يعمل حالياً بالفلتر السوداني المحلي (لتفعيل Gemini أضف GEMINI_API_KEY في Secrets).'
+                      );
+                      return;
+                    }
+                    setAiError(null);
+                    onToggleAiTranslation();
+                  }}
                   className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                    settings.aiLiveTranslationEnabled
+                    effectiveAiActive
                       ? 'border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                       : 'border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900'
                   }`}
                 >
                   <Sparkles className="w-3 h-3" aria-hidden="true" />
                   <span>
-                    {settings.aiLiveTranslationEnabled ? 'Gemini AI مفعّل' : 'محلي فقط'}
+                    {effectiveAiActive
+                      ? 'Gemini AI مفعّل'
+                      : geminiConfigured === false
+                      ? 'فلتر سوداني محلي'
+                      : 'محلي فقط'}
                   </span>
                 </button>
               </div>
