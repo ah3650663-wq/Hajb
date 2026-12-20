@@ -25,7 +25,8 @@ jobs:
           npm install -g @webos-tools/cli
           chmod +x lg-webos-app/build-ipk.sh
           ./lg-webos-app/build-ipk.sh
-          ls -lh android-app/app/src/main/assets/yalla_arabi_tv.ipk
+          test -s android-app/app/src/main/assets/yalla_arabi_tv.ipk
+          ls -lh dist-webos/yalla_arabi_tv.ipk android-app/app/src/main/assets/yalla_arabi_tv.ipk
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -45,9 +46,25 @@ jobs:
         working-directory: android-app
         run: |
           gradle assembleDebug --stacktrace
+          APK_PATH=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK_PATH"
+          unzip -Z1 "$APK_PATH" | grep -Fxq 'assets/yalla_arabi_tv.ipk'
           mkdir -p ../public/downloads
-          cp app/build/outputs/apk/debug/app-debug.apk ../public/downloads/yalla-arabi.apk
+          cp "$APK_PATH" ../public/downloads/yalla-arabi.apk
           ls -lh ../public/downloads/yalla-arabi.apk
+
+      - name: Publish APK to the website downloads path
+        if: github.ref_name == 'main' || github.ref_name == 'master'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f public/downloads/yalla-arabi.apk
+          if git diff --cached --quiet; then
+            echo "The website APK is already up to date."
+          else
+            git commit -m "build: publish latest Android APK"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
 
       - name: Upload yalla-arabi.apk artifact
         uses: actions/upload-artifact@v4

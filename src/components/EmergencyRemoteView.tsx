@@ -200,6 +200,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
       translateWithGemini({
         text: customTop.rawText,
         mode: settings.profanityMode,
+        dialect: settings.activeDialect,
         customReplacements: settings.customFunnyWords,
         customBlockedWords: settings.customBlockedWords,
       })
@@ -401,6 +402,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
         const res = await translateWithGemini({
           text: raw,
           mode: settings.profanityMode,
+          dialect: settings.activeDialect,
           customReplacements: settings.customFunnyWords,
           customBlockedWords: settings.customBlockedWords,
         });
@@ -499,6 +501,7 @@ export const EmergencyRemoteView: React.FC<EmergencyRemoteViewProps> = ({
         translateWithGemini({
           text: transcript,
           mode: settings.profanityMode,
+          dialect: settings.activeDialect,
           customReplacements: settings.customFunnyWords,
           customBlockedWords: settings.customBlockedWords,
         })
