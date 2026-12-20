@@ -180,6 +180,12 @@ class LgTvInstaller(private val context: Context) {
                 // Developer Mode uses a per-TV self-signed host key generated on the user's LAN.
                 config["StrictHostKeyChecking"] = "no"
                 config["PreferredAuthentications"] = "publickey"
+                config["server_host_key"] =
+                    "ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256,ssh-rsa"
+                val pubkeyAlgorithms =
+                    "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256,ssh-rsa"
+                config["PubkeyAcceptedAlgorithms"] = pubkeyAlgorithms
+                config["PubkeyAcceptedKeyTypes"] = pubkeyAlgorithms
                 setConfig(config)
                 connect(12_000)
             }
