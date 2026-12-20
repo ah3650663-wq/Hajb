@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ya_bg">#0B0F0E</color>
+    <color name="ya_card">#121917</color>
+    <color name="ya_emerald">#10B981</color>
+    <color name="ya_emerald_dark">#059669</color>
+    <color name="ya_text">#FFFFFF</color>
+    <color name="ya_text_muted">#CBD5D2</color>
+</resources>

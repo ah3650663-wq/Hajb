@@ -1,4 +1,5 @@
 import dgram from 'node:dgram';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -63,6 +64,8 @@ interface PairRoomState {
   code: string;
   tvSocket: WebSocket | null;
   phoneSocket: WebSocket | null;
+  httpTvLastSeen?: number;
+  httpPhoneLastSeen?: number;
   createdAt: number;
   lastActivity: number;
   subtitle: {
@@ -135,16 +138,70 @@ function sendJson(ws: WebSocket | null, payload: Record<string, unknown>) {
   }
 }
 
-function broadcastPairStatus(room: PairRoomState) {
-  const statusMsg = {
+const HTTP_PAIR_TTL_MS = 30_000;
+
+function isTvAlive(room: PairRoomState, now = Date.now()): boolean {
+  return (
+    Boolean(room.tvSocket && room.tvSocket.readyState === WebSocket.OPEN) ||
+    now - (room.httpTvLastSeen ?? 0) < HTTP_PAIR_TTL_MS
+  );
+}
+
+function isPhoneAlive(room: PairRoomState, now = Date.now()): boolean {
+  return (
+    Boolean(room.phoneSocket && room.phoneSocket.readyState === WebSocket.OPEN) ||
+    now - (room.httpPhoneLastSeen ?? 0) < HTTP_PAIR_TTL_MS
+  );
+}
+
+function buildPairStatusPayload(room: PairRoomState) {
+  const now = Date.now();
+  return {
     type: 'pair:status',
     code: room.code,
-    tvConnected: Boolean(room.tvSocket && room.tvSocket.readyState === WebSocket.OPEN),
-    phoneConnected: Boolean(room.phoneSocket && room.phoneSocket.readyState === WebSocket.OPEN),
+    tvConnected: isTvAlive(room, now),
+    phoneConnected: isPhoneAlive(room, now),
     subtitle: room.subtitle,
     shield: room.shield,
     config: room.config,
   };
+}
+
+function createPairRoom(code: string, tvSocket: WebSocket | null = null): PairRoomState {
+  const room: PairRoomState = {
+    code,
+    tvSocket,
+    phoneSocket: null,
+    httpTvLastSeen: 0,
+    httpPhoneLastSeen: 0,
+    createdAt: Date.now(),
+    lastActivity: Date.now(),
+    subtitle: null,
+    shield: {
+      hidden: false,
+      coverMode: 'black',
+      coverUrl: null,
+      audioLevel: 'normal',
+    },
+    config: {
+      dialect: 'sudanese',
+      profanityMode: 'replacement',
+      gameTitle: 'GTA',
+      tvStyle: {
+        fontScale: 'xlarge',
+        position: 'bottom',
+        bgStyle: 'translucent',
+        showOriginal: false,
+        showMeta: false,
+      },
+    },
+  };
+  pairRooms.set(code, room);
+  return room;
+}
+
+function broadcastPairStatus(room: PairRoomState) {
+  const statusMsg = buildPairStatusPayload(room);
   sendJson(room.tvSocket, statusMsg);
   sendJson(room.phoneSocket, statusMsg);
 }
@@ -155,8 +212,8 @@ function setupPairingWebSocketServer(server: http.Server) {
   const cleanupTimer = setInterval(() => {
     const now = Date.now();
     for (const [code, room] of pairRooms.entries()) {
-      const tvAlive = room.tvSocket && room.tvSocket.readyState === WebSocket.OPEN;
-      const phoneAlive = room.phoneSocket && room.phoneSocket.readyState === WebSocket.OPEN;
+      const tvAlive = isTvAlive(room, now);
+      const phoneAlive = isPhoneAlive(room, now);
       if (!tvAlive && !phoneAlive && now - room.lastActivity > 5 * 60 * 1000) {
         pairRooms.delete(code);
       }
@@ -190,33 +247,7 @@ function setupPairingWebSocketServer(server: http.Server) {
 
         if (!room) {
           const code = requestedCode ?? generateRoomCode();
-          room = {
-            code,
-            tvSocket: ws,
-            phoneSocket: null,
-            createdAt: Date.now(),
-            lastActivity: Date.now(),
-            subtitle: null,
-            shield: {
-              hidden: false,
-              coverMode: 'black',
-              coverUrl: null,
-              audioLevel: 'normal',
-            },
-            config: {
-              dialect: 'sudanese',
-              profanityMode: 'replacement',
-              gameTitle: 'GTA',
-              tvStyle: {
-                fontScale: 'xlarge',
-                position: 'bottom',
-                bgStyle: 'translucent',
-                showOriginal: false,
-                showMeta: false,
-              },
-            },
-          };
-          pairRooms.set(code, room);
+          room = createPairRoom(code, ws);
         } else {
           room.tvSocket = ws;
           room.lastActivity = Date.now();
@@ -780,11 +811,219 @@ async function startServer() {
     res.json({
       ok: true,
       service: 'yalla-arabi',
+      wsSupported: true,
+      groqConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      model: 'gemini-4-hydrogen',
+      primaryProvider: process.env.GROQ_API_KEY?.trim()
+        ? 'groq'
+        : process.env.GEMINI_API_KEY?.trim()
+        ? 'gemini'
+        : 'none',
+      model: process.env.GROQ_API_KEY?.trim()
+        ? 'llama-3.3-70b-versatile'
+        : 'gemini-4-hydrogen',
       lanInterfaces: getPrivateLanInterfaces(),
       activePairRooms: pairRooms.size,
     });
+  });
+
+  // Real APK & IPK artifact status check (never pretends a binary exists if missing)
+  const apkFilePath = path.resolve(__dirname, 'public', 'downloads', 'yalla-arabi.apk');
+  const embeddedIpkPath = path.resolve(
+    __dirname,
+    'android-app',
+    'app',
+    'src',
+    'main',
+    'assets',
+    'yalla_arabi_tv.ipk'
+  );
+
+  app.get('/api/apk-status', (_req: Request, res: Response) => {
+    const apkExists = fs.existsSync(apkFilePath);
+    const apkSizeBytes = apkExists ? fs.statSync(apkFilePath).size : 0;
+    const ipkExists = fs.existsSync(embeddedIpkPath);
+    const ipkSizeBytes = ipkExists ? fs.statSync(embeddedIpkPath).size : 0;
+    res.json({
+      available: apkExists && apkSizeBytes > 0,
+      fileName: 'yalla-arabi.apk',
+      downloadUrl: '/downloads/yalla-arabi.apk',
+      sizeBytes: apkSizeBytes,
+      embeddedIpkAvailable: ipkExists && ipkSizeBytes > 0,
+      embeddedIpkSizeBytes: ipkSizeBytes,
+    });
+  });
+
+  app.get('/downloads/yalla-arabi.apk', (_req: Request, res: Response) => {
+    if (!fs.existsSync(apkFilePath) || fs.statSync(apkFilePath).size === 0) {
+      res.status(404).json({
+        error:
+          'ملف yalla-arabi.apk لم يُبنَ بعد داخل هذه البيئة السحابية (أدوات Android SDK/Gradle غير مثبتة هنا). شغّل مسار GitHub Actions (.github/workflows/build-apk.yml) لتوليد APK الحقيقي مع yalla_arabi_tv.ipk المدمج داخله.',
+        workflowPath: '.github/workflows/build-apk.yml',
+      });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="yalla-arabi.apk"');
+    res.sendFile(apkFilePath);
+  });
+
+  app.use('/lg-webos-app', express.static(path.resolve(__dirname, 'lg-webos-app')));
+
+  app.get('/api/pair', (req: Request, res: Response) => {
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    const role = req.query.role === 'tv' || req.query.role === 'phone' ? req.query.role : null;
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ type: 'pair:error', error: 'رمز الربط لازم يكون 6 أرقام.' });
+      return;
+    }
+    const room = pairRooms.get(code) ?? createPairRoom(code);
+    const now = Date.now();
+    if (role === 'tv') room.httpTvLastSeen = now;
+    if (role === 'phone') room.httpPhoneLastSeen = now;
+    room.lastActivity = now;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildPairStatusPayload(room));
+  });
+
+  app.post('/api/pair', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const action = String(body.action || body.type || '');
+    const code = typeof body.code === 'string' ? body.code.trim() : '';
+    const role = body.role === 'tv' || body.role === 'phone' ? body.role : null;
+
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ type: 'pair:error', error: 'رمز الربط لازم يكون 6 أرقام.' });
+      return;
+    }
+
+    const room = pairRooms.get(code) ?? createPairRoom(code);
+    const now = Date.now();
+    room.lastActivity = now;
+
+    if (action === 'tv:create') {
+      room.httpTvLastSeen = now;
+      broadcastPairStatus(room);
+      res.json({ ...buildPairStatusPayload(room), type: 'tv:created' });
+      return;
+    }
+
+    if (action === 'phone:join') {
+      room.httpPhoneLastSeen = now;
+      broadcastPairStatus(room);
+      res.json({ ...buildPairStatusPayload(room), type: 'phone:joined' });
+      return;
+    }
+
+    if (action === 'pair:leave') {
+      if (role === 'phone') room.httpPhoneLastSeen = 0;
+      if (role === 'tv') room.httpTvLastSeen = 0;
+      broadcastPairStatus(room);
+      res.json(buildPairStatusPayload(room));
+      return;
+    }
+
+    if (role === 'phone') room.httpPhoneLastSeen = now;
+    if (role === 'tv') room.httpTvLastSeen = now;
+
+    if (action === 'state:subtitle') {
+      if (body.subtitle === null) {
+        room.subtitle = null;
+        sendJson(room.tvSocket, { type: 'state:subtitle', subtitle: null });
+      } else if (body.subtitle && typeof body.subtitle === 'object') {
+        const sub = body.subtitle as Record<string, unknown>;
+        room.subtitle = {
+          speaker: typeof sub.speaker === 'string' ? sub.speaker.slice(0, 60) : 'حوار',
+          rawText: typeof sub.rawText === 'string' ? sub.rawText.slice(0, 400) : '',
+          filteredArabic:
+            typeof sub.filteredArabic === 'string' ? sub.filteredArabic.slice(0, 500) : '',
+          dialect:
+            typeof sub.dialect === 'string' && VALID_DIALECTS.has(sub.dialect as DialectId)
+              ? (sub.dialect as DialectId)
+              : room.config.dialect,
+          profanityMode:
+            typeof sub.profanityMode === 'string' &&
+            VALID_MODES.has(sub.profanityMode as ProfanityMode)
+              ? (sub.profanityMode as ProfanityMode)
+              : room.config.profanityMode,
+          timestamp: typeof sub.timestamp === 'string' ? sub.timestamp.slice(0, 20) : '',
+        };
+        sendJson(room.tvSocket, { type: 'state:subtitle', subtitle: room.subtitle });
+      }
+      res.json(buildPairStatusPayload(room));
+      return;
+    }
+
+    if (action === 'state:shield' && body.shield && typeof body.shield === 'object') {
+      const sh = body.shield as Record<string, unknown>;
+      const rawCover = typeof sh.coverUrl === 'string' ? sh.coverUrl.slice(0, 1200) : null;
+      const safeCover =
+        rawCover && (rawCover.startsWith('/') || /^https?:\/\//i.test(rawCover))
+          ? rawCover
+          : null;
+      room.shield = {
+        hidden: Boolean(sh.hidden),
+        coverMode:
+          sh.coverMode === 'preset' || sh.coverMode === 'custom' ? sh.coverMode : 'black',
+        coverUrl: safeCover,
+        audioLevel:
+          sh.audioLevel === 'soft' || sh.audioLevel === 'muted' ? sh.audioLevel : 'normal',
+      };
+      sendJson(room.tvSocket, { type: 'state:shield', shield: room.shield });
+      res.json(buildPairStatusPayload(room));
+      return;
+    }
+
+    if (action === 'state:config' && body.config && typeof body.config === 'object') {
+      const cfg = body.config as Record<string, unknown>;
+      const rawStyle = (cfg.tvStyle ?? {}) as Record<string, unknown>;
+      room.config = {
+        dialect:
+          typeof cfg.dialect === 'string' && VALID_DIALECTS.has(cfg.dialect as DialectId)
+            ? (cfg.dialect as DialectId)
+            : room.config.dialect,
+        profanityMode:
+          typeof cfg.profanityMode === 'string' &&
+          VALID_MODES.has(cfg.profanityMode as ProfanityMode)
+            ? (cfg.profanityMode as ProfanityMode)
+            : room.config.profanityMode,
+        gameTitle: typeof cfg.gameTitle === 'string' ? cfg.gameTitle.slice(0, 60) : 'GTA',
+        tvStyle: {
+          fontScale:
+            rawStyle.fontScale === 'large' ||
+            rawStyle.fontScale === 'xlarge' ||
+            rawStyle.fontScale === 'giant'
+              ? rawStyle.fontScale
+              : room.config.tvStyle.fontScale,
+          position:
+            rawStyle.position === 'bottom' ||
+            rawStyle.position === 'center' ||
+            rawStyle.position === 'top'
+              ? rawStyle.position
+              : room.config.tvStyle.position,
+          bgStyle:
+            rawStyle.bgStyle === 'transparent' ||
+            rawStyle.bgStyle === 'translucent' ||
+            rawStyle.bgStyle === 'bar' ||
+            rawStyle.bgStyle === 'chroma'
+              ? rawStyle.bgStyle
+              : room.config.tvStyle.bgStyle,
+          showOriginal:
+            typeof rawStyle.showOriginal === 'boolean'
+              ? rawStyle.showOriginal
+              : room.config.tvStyle.showOriginal,
+          showMeta:
+            typeof rawStyle.showMeta === 'boolean'
+              ? rawStyle.showMeta
+              : room.config.tvStyle.showMeta,
+        },
+      };
+      sendJson(room.tvSocket, { type: 'state:config', config: room.config });
+      res.json(buildPairStatusPayload(room));
+      return;
+    }
+
+    res.json(buildPairStatusPayload(room));
   });
 
   app.get('/api/tv/discover', async (_req: Request, res: Response) => {
@@ -1082,6 +1321,78 @@ async function startServer() {
     }
   });
 
+  async function callGroqTranslate(
+    text: string,
+    systemInstruction: string
+  ): Promise<{
+    translatedArabic: string;
+    replacedCount: number;
+    detectedCategories: ProfanityCategory[];
+    model: string;
+  }> {
+    const groqKey = process.env.GROQ_API_KEY?.trim();
+    if (!groqKey) {
+      throw new Error('GROQ_MISSING');
+    }
+
+    const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      signal: AbortSignal.timeout(7000),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqKey}`,
+      },
+      body: JSON.stringify({
+        model: 'llama-3.3-70b-versatile',
+        temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: text },
+        ],
+      }),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      throw new Error(`GROQ_HTTP_${upstream.status}:${errText.slice(0, 120)}`);
+    }
+
+    const data = (await upstream.json()) as {
+      model?: string;
+      choices?: { message?: { content?: string } }[];
+    };
+    const rawContent = data?.choices?.[0]?.message?.content?.trim() || '{}';
+    const parsed = JSON.parse(rawContent) as {
+      translatedArabic?: string;
+      replacedCount?: number;
+      detectedCategories?: string[];
+    };
+    const translatedArabic =
+      typeof parsed.translatedArabic === 'string' && parsed.translatedArabic.trim()
+        ? parsed.translatedArabic.trim()
+        : '';
+    if (!translatedArabic) {
+      throw new Error('GROQ_EMPTY_RESPONSE');
+    }
+    const detectedCategories = Array.isArray(parsed.detectedCategories)
+      ? parsed.detectedCategories.filter((c): c is ProfanityCategory =>
+          VALID_CATEGORIES.has(c as ProfanityCategory)
+        )
+      : [];
+    const replacedCount =
+      typeof parsed.replacedCount === 'number' && parsed.replacedCount >= 0
+        ? Math.round(parsed.replacedCount)
+        : detectedCategories.length;
+
+    return {
+      translatedArabic,
+      replacedCount,
+      detectedCategories,
+      model: data.model || 'llama-3.3-70b-versatile',
+    };
+  }
+
   app.post('/api/translate', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as TranslateRequestBody;
     const text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -1095,38 +1406,73 @@ async function startServer() {
       return;
     }
 
-    if (text.length > 1000) {
-      res.status(400).json({ error: 'النص طويل جداً؛ الحد الأقصى 1000 حرف للسطر الواحد.' });
+    if (text.length > 500) {
+      res.status(400).json({ error: 'النص طويل جداً؛ الحد الأقصى 500 حرف للسطر الواحد.' });
       return;
     }
 
+    const customReplacements = Array.isArray(body.customReplacements)
+      ? body.customReplacements.filter(
+          (w): w is string => typeof w === 'string' && w.trim().length > 0
+        )
+      : [];
+    const customBlockedWords = Array.isArray(body.customBlockedWords)
+      ? body.customBlockedWords.filter(
+          (w): w is string => typeof w === 'string' && w.trim().length > 0
+        )
+      : [];
+
+    const systemInstruction = buildSystemInstruction(
+      mode,
+      dialect,
+      customReplacements,
+      customBlockedWords
+    );
+
+    const hasGroq = Boolean(process.env.GROQ_API_KEY?.trim());
     const ai = getGeminiClient();
-    if (!ai) {
+
+    if (!hasGroq && !ai) {
       res.status(503).json({
         error:
-          'ميزة الترجمة عبر Gemini تحتاج تفعيل مفتاح Gemini في Settings > Secrets، أو استخدم حزمة الترجمة المحلية المجانية.',
+          'لم يتم ضبط GROQ_API_KEY أو GEMINI_API_KEY في بيئة الخادم بعد.',
+      });
+      return;
+    }
+
+    let groqFallbackReason: string | null = null;
+
+    // 1) Primary Provider: Groq
+    if (hasGroq) {
+      try {
+        const result = await callGroqTranslate(text, systemInstruction);
+        res.json({
+          translatedArabic: result.translatedArabic,
+          replacedCount: mode === 'raw' ? 0 : result.replacedCount,
+          detectedCategories: mode === 'raw' ? [] : result.detectedCategories,
+          dialect,
+          provider: 'groq',
+          fallbackUsed: false,
+          model: result.model,
+        });
+        return;
+      } catch (err) {
+        groqFallbackReason = err instanceof Error ? err.message : 'GROQ_ERROR';
+      }
+    }
+
+    // 2) Fallback Provider: Gemini
+    if (!ai) {
+      const is429 = Boolean(groqFallbackReason && /429/.test(groqFallbackReason));
+      res.status(is429 ? 429 : 502).json({
+        error: is429
+          ? 'تم تجاوز حد طلبات Groq مؤقتاً ولم يتم ضبط GEMINI_API_KEY كبديل احتياطي.'
+          : 'تعذر الاتصال بخدمة Groq ولم يتم ضبط GEMINI_API_KEY كبديل احتياطي.',
       });
       return;
     }
 
     try {
-      const customReplacements = Array.isArray(body.customReplacements)
-        ? body.customReplacements.filter(
-            (w): w is string => typeof w === 'string' && w.trim().length > 0
-          )
-        : [];
-      const customBlockedWords = Array.isArray(body.customBlockedWords)
-        ? body.customBlockedWords.filter(
-            (w): w is string => typeof w === 'string' && w.trim().length > 0
-          )
-        : [];
-
-      const systemInstruction = buildSystemInstruction(
-        mode,
-        dialect,
-        customReplacements,
-        customBlockedWords
-      );
       const interaction = await callGeminiWithRetry(ai, text, systemInstruction);
       const rawJson = interaction.output_text?.trim() || '{}';
       const parsed = JSON.parse(rawJson) as {
@@ -1141,7 +1487,7 @@ async function startServer() {
           : '';
 
       if (!translatedArabic) {
-        res.status(502).json({ error: 'لم يُرجع Gemini ترجمة صالحة لهذه الجملة.' });
+        res.status(502).json({ error: 'لم يُرجع الخادم ترجمة صالحة لهذه الجملة.' });
         return;
       }
 
@@ -1164,25 +1510,26 @@ async function startServer() {
         replacedCount,
         detectedCategories,
         dialect,
+        provider: 'gemini',
+        fallbackUsed: Boolean(groqFallbackReason),
         model: 'gemini-4-hydrogen',
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (/API_KEY_INVALID|PERMISSION_DENIED|403|401/i.test(msg)) {
         res.status(403).json({
-          error:
-            'تعذر التحقق من صلاحية مفتاح Gemini. تأكد من المفتاح في Settings > Secrets.',
+          error: 'تعذر التحقق من صلاحية مفتاح Gemini الاحتياطي على الخادم.',
         });
         return;
       }
       if (/RESOURCE_EXHAUSTED|429/i.test(msg)) {
         res.status(429).json({
-          error: 'تم تجاوز حد الطلبات اللحظي المجاني، جرّب مجدداً بعد ثوانٍ.',
+          error: 'تم تجاوز حد الطلبات اللحظي، جرّب مجدداً بعد ثوانٍ.',
         });
         return;
       }
       res.status(502).json({
-        error: 'تعذر الاتصال بخدمة الترجمة عبر Gemini حالياً.',
+        error: 'تعذر الاتصال بخدمة الترجمة حالياً.',
       });
     }
   });
@@ -1253,13 +1600,13 @@ export class ErrorOverlay extends HTMLElement {}
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.get('/manifest.webmanifest', (_req: Request, res: Response) => {
-      res.type('application/manifest+json');
-      res.sendFile(path.join(distDir, 'manifest.webmanifest'));
-    });
     app.use(express.static(distDir));
     app.use((req: Request, res: Response, next: NextFunction) => {
-      if (req.method !== 'GET' || req.path.startsWith('/api/')) {
+      if (
+        req.method !== 'GET' ||
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/downloads/')
+      ) {
         next();
         return;
       }

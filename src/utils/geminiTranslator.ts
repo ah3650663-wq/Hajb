@@ -1,9 +1,11 @@
 import { DialectId, ProfanityCategory, ProfanityFilterMode } from '../types';
 
-export interface GeminiTranslationResponse {
+export interface ServerTranslationResponse {
   translatedArabic: string;
   replacedCount: number;
   detectedCategories: ProfanityCategory[];
+  provider: 'groq' | 'gemini';
+  fallbackUsed: boolean;
   model: string;
 }
 
@@ -27,23 +29,23 @@ export async function translateWithFreeNeural(
   >;
 
   if (!response.ok || !payload.translatedArabic) {
-    throw new Error(payload.error || 'تعذر الوصول للترجمة العصبية المجانية.');
+    throw new Error(payload.error || 'تعذر الوصول للترجمة الاحتياطية.');
   }
 
   return {
     translatedArabic: payload.translatedArabic,
     source: payload.source === 'free_cache' ? 'free_cache' : 'free_neural',
-    engine: payload.engine || 'MyMemory Neural MT (Free)',
+    engine: payload.engine || 'MyMemory Neural MT',
   };
 }
 
-export async function translateWithGemini(params: {
+export async function translateWithServer(params: {
   text: string;
   mode: ProfanityFilterMode;
-  dialect?: DialectId;
+  dialect: DialectId;
   customReplacements: string[];
   customBlockedWords: string[];
-}): Promise<GeminiTranslationResponse> {
+}): Promise<ServerTranslationResponse> {
   const response = await fetch('/api/translate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -51,12 +53,12 @@ export async function translateWithGemini(params: {
   });
 
   const payload = (await response.json().catch(() => ({}))) as Partial<
-    GeminiTranslationResponse & { error?: string }
+    ServerTranslationResponse & { error?: string }
   >;
 
   if (!response.ok || !payload.translatedArabic) {
     throw new Error(
-      payload.error || 'تعذر الحصول على ترجمة من Gemini في الوقت الحالي.'
+      payload.error || 'تعذر إتمام الترجمة عبر الخادم في الوقت الحالي.'
     );
   }
 
@@ -66,6 +68,11 @@ export async function translateWithGemini(params: {
     detectedCategories: Array.isArray(payload.detectedCategories)
       ? payload.detectedCategories
       : [],
-    model: payload.model || 'gemini-4-hydrogen',
+    provider: payload.provider === 'gemini' ? 'gemini' : 'groq',
+    fallbackUsed: Boolean(payload.fallbackUsed),
+    model: payload.model || 'llama-3.3-70b-versatile',
   };
 }
+
+// Backwards-compatible alias
+export const translateWithGemini = translateWithServer;

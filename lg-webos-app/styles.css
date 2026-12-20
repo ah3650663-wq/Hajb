@@ -1,0 +1,393 @@
+/* Yalla Arabi LG webOS TV App — Strict Brand Palette */
+:root {
+  --bg: #0B0F0E;
+  --card: #121917;
+  --emerald: #10B981;
+  --emerald-dark: #059669;
+  --text: #FFFFFF;
+  --muted: #CBD5D2;
+  --border: rgba(203, 213, 210, 0.16);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background-color: #0B0F0E;
+  color: #FFFFFF;
+  font-family: "Thmanyah Sans", "IBM Plex Sans Arabic", Arial, sans-serif;
+  overflow: hidden;
+  direction: rtl;
+}
+
+.app-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-color: #0B0F0E;
+}
+
+.remote-video {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background-color: #0B0F0E;
+  z-index: 1;
+}
+
+.status-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  height: 68px;
+  padding: 0 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(180deg, rgba(11, 15, 14, 0.92) 0%, rgba(11, 15, 14, 0) 100%);
+}
+
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+
+.brand-name {
+  font-size: 20px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.status-right {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.conn-status {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.conn-idle {
+  color: #CBD5D2;
+}
+
+.conn-live {
+  color: #10B981;
+}
+
+.conn-error {
+  color: #F87171;
+}
+
+.meta-text {
+  font-size: 13px;
+  color: #CBD5D2;
+}
+
+/* Pairing Screen */
+.pairing-view {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 80px 40px 40px 40px;
+  background-color: #0B0F0E;
+}
+
+.pairing-card {
+  width: 100%;
+  max-width: 1080px;
+  background-color: #121917;
+  border: 1px solid rgba(203, 213, 210, 0.16);
+  border-radius: 12px;
+  padding: 40px;
+  display: flex;
+  align-items: center;
+  gap: 44px;
+}
+
+.pairing-qr-col {
+  width: 280px;
+  flex-shrink: 0;
+  text-align: center;
+}
+
+.qr-box {
+  width: 260px;
+  height: 260px;
+  margin: 0 auto 16px auto;
+  padding: 10px;
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qr-box canvas {
+  width: 240px;
+  height: 240px;
+  display: block;
+}
+
+.code-label {
+  font-size: 13px;
+  color: #CBD5D2;
+  margin-bottom: 4px;
+}
+
+.pair-code {
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: #10B981;
+  margin-bottom: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pairing-info-col {
+  flex: 1;
+}
+
+.pairing-title {
+  font-size: 32px;
+  font-weight: 700;
+  color: #FFFFFF;
+  margin-bottom: 12px;
+}
+
+.pairing-desc {
+  font-size: 16px;
+  line-height: 1.7;
+  color: #CBD5D2;
+  margin-bottom: 24px;
+}
+
+.signal-form {
+  margin-bottom: 16px;
+}
+
+.field-label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: #CBD5D2;
+  margin-bottom: 8px;
+}
+
+.text-input {
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  background-color: #0B0F0E;
+  border: 1px solid rgba(203, 213, 210, 0.24);
+  border-radius: 8px;
+  color: #FFFFFF;
+  font-size: 16px;
+  margin-bottom: 14px;
+}
+
+.text-input:focus {
+  outline: 2px solid #10B981;
+  outline-offset: 2px;
+}
+
+.form-actions {
+  display: flex;
+  gap: 12px;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  transition: background-color 0.15s ease;
+}
+
+button:focus {
+  outline: 3px solid #10B981;
+  outline-offset: 2px;
+}
+
+.btn-primary {
+  height: 48px;
+  padding: 0 24px;
+  background-color: #10B981;
+  color: #0B0F0E;
+}
+
+.btn-primary:hover {
+  background-color: #059669;
+  color: #FFFFFF;
+}
+
+.btn-secondary {
+  height: 44px;
+  padding: 0 18px;
+  background-color: #0B0F0E;
+  color: #FFFFFF;
+  border: 1px solid rgba(203, 213, 210, 0.24);
+}
+
+.btn-secondary:hover {
+  border-color: #10B981;
+}
+
+.btn-ghost {
+  height: 40px;
+  padding: 0 16px;
+  background-color: rgba(18, 25, 23, 0.85);
+  color: #FFFFFF;
+  border: 1px solid rgba(203, 213, 210, 0.2);
+}
+
+.error-box {
+  margin-top: 12px;
+  padding: 12px 16px;
+  background-color: rgba(248, 113, 113, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 8px;
+  color: #FECACA;
+  font-size: 14px;
+}
+
+.pairing-footnote {
+  margin-top: 14px;
+  font-size: 13px;
+  color: #CBD5D2;
+  opacity: 0.85;
+}
+
+/* Subtitle overlay */
+.subtitle-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 15;
+  padding: 0 64px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.subtitle-overlay.pos-bottom {
+  bottom: 48px;
+}
+
+.subtitle-overlay.pos-center {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.subtitle-overlay.pos-top {
+  top: 86px;
+}
+
+.subtitle-box {
+  max-width: 1420px;
+  padding: 16px 32px;
+  background-color: rgba(11, 15, 14, 0.88);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  border-radius: 12px;
+  text-align: center;
+}
+
+.sub-arabic {
+  color: #FFFFFF;
+  font-weight: 700;
+  line-height: 1.45;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+}
+
+.size-large .sub-arabic {
+  font-size: 32px;
+}
+
+.size-xlarge .sub-arabic {
+  font-size: 44px;
+}
+
+.size-giant .sub-arabic {
+  font-size: 56px;
+}
+
+.sub-original {
+  margin-top: 8px;
+  font-size: 20px;
+  color: #CBD5D2;
+}
+
+/* Controls panel */
+.controls-panel {
+  position: absolute;
+  top: 80px;
+  left: 36px;
+  z-index: 25;
+  width: 320px;
+  padding: 20px;
+  background-color: #121917;
+  border: 1px solid rgba(203, 213, 210, 0.2);
+  border-radius: 12px;
+}
+
+.panel-title {
+  font-size: 18px;
+  font-weight: 700;
+  margin-bottom: 16px;
+}
+
+.control-group {
+  margin-bottom: 16px;
+}
+
+.btn-row {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-seg {
+  flex: 1;
+  height: 40px;
+  background-color: #0B0F0E;
+  color: #CBD5D2;
+  border: 1px solid rgba(203, 213, 210, 0.2);
+}
+
+.btn-seg.active {
+  background-color: #10B981;
+  color: #0B0F0E;
+  border-color: #10B981;
+}
+
+.full-width {
+  width: 100%;
+}
+
+[hidden] {
+  display: none !important;
+}

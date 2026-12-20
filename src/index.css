@@ -1,19 +1,64 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * Official Brand Font: Thmanyah Sans
+ * Drop licensed ThmanyahSans-Regular.woff2 / Medium / Bold into /public/fonts/
+ * to activate locally; falls back cleanly to IBM Plex Sans Arabic until provided.
+ */
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: local("Thmanyah Sans"), local("ThmanyahSans-Regular"), url("/fonts/ThmanyahSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: local("Thmanyah Sans Medium"), local("ThmanyahSans-Medium"), url("/fonts/ThmanyahSans-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: local("Thmanyah Sans Bold"), local("ThmanyahSans-Bold"), url("/fonts/ThmanyahSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --color-ya-bg: #0B0F0E;
+  --color-ya-card: #121917;
+  --color-ya-emerald: #10B981;
+  --color-ya-emerald-dark: #059669;
+  --color-ya-text: #FFFFFF;
+  --color-ya-muted: #CBD5D2;
+  --font-sans: "Thmanyah Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
 @layer base {
   :root {
-    --font-sans: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+    --font-sans: "Thmanyah Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
     --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    color-scheme: dark;
   }
 
   html {
     font-family: var(--font-sans);
+    background-color: #0B0F0E;
+    color: #FFFFFF;
     scroll-behavior: smooth;
   }
 
   body {
     font-family: var(--font-sans);
+    background-color: #0B0F0E;
+    color: #FFFFFF;
     font-feature-settings: "tnum" on;
   }
 
@@ -27,6 +72,15 @@
   .font-mono {
     font-family: var(--font-mono);
   }
+}
+
+/* Gaming pattern subtle surface helper */
+.ya-pattern-bg {
+  background-image:
+    linear-gradient(180deg, rgba(11, 15, 14, 0.86) 0%, rgba(11, 15, 14, 0.96) 100%),
+    url('/assets/aistudio/gaming_pattern_render_efe8e818.jpg');
+  background-size: cover;
+  background-position: center;
 }
 
 @media (prefers-reduced-motion: reduce) {

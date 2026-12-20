@@ -18,14 +18,14 @@ export const LG_REGISTER_PAYLOAD = (clientKey?: string) => ({
       appVersion: '1.0.0',
       signed: {
         created: '20261216',
-        appId: 'com.hajb.emergencyremote',
-        vendorId: 'com.hajb',
+        appId: 'com.yallaarabi.tv',
+        vendorId: 'com.yallaarabi',
         localizedAppNames: {
-          '': 'Hajb Remote',
-          ar: 'حجب - زر الطوارئ',
+          '': 'Yalla Arabi',
+          ar: 'يلا عربي',
         },
         localizedVendorNames: {
-          '': 'Hajb',
+          '': 'Yalla Arabi',
         },
         permissions: [
           'LAUNCH',
@@ -342,7 +342,7 @@ export class LgWebOsConnection {
     } catch {
       this.onStatusChange(
         'error',
-        `جسر الواي فاي غير مشغّل على ${device.bridgeUrl}. نزّل ملف hajb-lg-bridge.mjs وشغّله على جهاز في نفس الواي فاي أو اربط عبر Cast.`
+        `جسر الواي فاي غير مشغّل على ${device.bridgeUrl}. نزّل ملف yalla-arabi-lg-bridge.mjs وشغّله على جهاز في نفس الواي فاي، أو افتح /?mode=tv من متصفح شاشة LG.`
       );
     }
   }
@@ -526,11 +526,23 @@ export class LgWebOsConnection {
 }
 
 export function generateLocalBridgeScript(): string {
-  return `// hajb-lg-bridge.mjs — جسر الواي فاي والاكتشاف التلقائي للشاشات (SSDP/DIAL + LG webOS ws/wss)
-// التشغيل: npm install ws && node hajb-lg-bridge.mjs
+  return `// yalla-arabi-lg-bridge.mjs — جسر الواي فاي والاكتشاف التلقائي لشاشات LG webOS (SSDP + ws://3000 / wss://3001)
+// المتطلبات على نفس شبكة الواي فاي مع شاشة LG:
+//   1) npm install ws
+//   2) node yalla-arabi-lg-bridge.mjs
+// ملاحظة لشاشات LG webOS 22/23/24:
+//   فعّل "LG Connect Apps" من: الإعدادات > عام > الأجهزة > الأجهزة الخارجية > إعدادات الاتصال بالتلفاز
 import http from 'node:http';
 import dgram from 'node:dgram';
-import WebSocket from 'ws';
+
+let WebSocket;
+try {
+  ({ default: WebSocket } = await import('ws'));
+} catch {
+  console.error('❌ حزمة ws غير مثبتة. نفّذ الأمر التالي أولاً في نفس المجلد:');
+  console.error('   npm install ws');
+  process.exit(1);
+}
 
 const PORT = 3456;
 const tvSockets = new Map();
@@ -589,7 +601,7 @@ async function inspectDevice(ip, rawHeaders) {
   };
 }
 
-function scanNearbySsdp(timeoutMs = 2000) {
+function scanNearbySsdp(timeoutMs = 2500) {
   return new Promise((resolve) => {
     const socket = dgram.createSocket('udp4');
     const foundRaw = new Map();
@@ -642,11 +654,12 @@ function openTvSocket(ip, port = 3000, useTls = false, clientKey = '') {
       if (!done) {
         done = true;
         try { ws.close(); } catch {}
-        reject(new Error('انتهت مهلة موافقة التلفزيون على الاقتران'));
+        reject(new Error('انتهت مهلة موافقة شاشة LG — اضغط "نعم/Accept" على التلفاز وتأكد من تفعيل LG Connect Apps.'));
       }
-    }, 6500);
+    }, 10000);
 
     ws.on('open', () => {
+      console.log('✓ تم الاتصال المبدئي مع:', key, '— راقب رسالة الاقتران على شاشة LG');
       ws.send(JSON.stringify({
         type: 'register',
         id: 'register_0',
@@ -656,9 +669,21 @@ function openTvSocket(ip, port = 3000, useTls = false, clientKey = '') {
           'client-key': clientKey || undefined,
           manifest: {
             manifestVersion: 1,
+            appVersion: '1.0.0',
             signed: {
-              appId: 'com.hajb.emergencyremote',
-              permissions: ['CONTROL_POWER', 'CONTROL_DISPLAY', 'CONTROL_AUDIO']
+              created: '20261216',
+              appId: 'com.yallaarabi.tv',
+              vendorId: 'com.yallaarabi',
+              localizedAppNames: { '': 'Yalla Arabi', ar: 'يلا عربي' },
+              localizedVendorNames: { '': 'Yalla Arabi' },
+              permissions: [
+                'LAUNCH',
+                'CONTROL_AUDIO',
+                'CONTROL_POWER',
+                'CONTROL_DISPLAY',
+                'READ_POWER_STATE'
+              ],
+              serial: '2f930e2d2cfe083771f68e4fe7bb07f9'
             }
           }
         }
@@ -674,12 +699,13 @@ function openTvSocket(ip, port = 3000, useTls = false, clientKey = '') {
           const issuedKey = msg.payload?.['client-key'] || clientKey;
           const entry = { ws, clientKey: issuedKey };
           tvSockets.set(key, entry);
+          console.log('✓ تم الاقتران بنجاح مع شاشة LG:', ip);
           resolve(entry);
         } else if (msg.type === 'error' && !done) {
           done = true;
           clearTimeout(timer);
           try { ws.close(); } catch {}
-          reject(new Error(msg.error || 'Pairing rejected'));
+          reject(new Error(msg.error || 'رفضت شاشة LG طلب الاقتران'));
         }
       } catch {}
     });
@@ -700,6 +726,7 @@ async function getOrConnectTv(ip, port = 3000, useTls = false, clientKey = '') {
     return await openTvSocket(ip, port, useTls, clientKey);
   } catch (err) {
     if (!useTls && port === 3000) {
+      console.log('↪ تعذر منفذ 3000 غير المشفر، جاري تجربة wss://3001 لشاشات LG webOS الحديثة...');
       return await openTvSocket(ip, 3001, true, clientKey);
     }
     throw err;
@@ -717,9 +744,15 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  if (req.url === '/health') {
+  if (req.url === '/health' || req.url === '/status') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, service: 'hajb-lg-bridge' }));
+    return res.end(
+      JSON.stringify({
+        ok: true,
+        service: 'yalla-arabi-lg-bridge',
+        activeConnections: Array.from(tvSockets.keys()),
+      })
+    );
   }
 
   if (req.url === '/discover') {
@@ -734,6 +767,7 @@ const server = http.createServer(async (req, res) => {
     req.on('end', async () => {
       try {
         const { ip, port, useTls, clientKey, uri, payload } = JSON.parse(body);
+        if (!ip) throw new Error('يرجى تحديد عنوان IP الخاص بشاشة LG.');
         const conn = await getOrConnectTv(ip, port, Boolean(useTls), clientKey);
         if (uri) {
           conn.ws.send(JSON.stringify({ type: 'request', id: \`req_\${Date.now()}\`, uri, payload }));
@@ -742,7 +776,12 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ ok: true, clientKey: conn.clientKey }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
       }
     });
     return;
@@ -753,7 +792,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(\`Hajb Wi-Fi Bridge & SSDP Discovery listening on http://localhost:\${PORT}\`);
+  console.log(\`✓ Yalla Arabi LG Bridge & SSDP Discovery listening on http://localhost:\${PORT}\`);
+  console.log('  - تأكد أن هذا الجهاز وشاشة LG على نفس شبكة الواي فاي.');
+  console.log('  - فعّل "LG Connect Apps" من إعدادات شاشة LG.');
 });
 `;
 }

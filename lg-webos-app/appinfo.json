@@ -1,0 +1,16 @@
+{
+  "id": "com.yallaarabi.tv",
+  "version": "1.0.0",
+  "vendor": "Yalla Arabi",
+  "type": "web",
+  "main": "index.html",
+  "title": "يلا عربي",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgColor": "#0B0F0E",
+  "iconColor": "#10B981",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "supportsAudioGuidance": false,
+  "transparent": false
+}

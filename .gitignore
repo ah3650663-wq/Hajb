@@ -1,3 +1,26 @@
-.gradle/
-**/build/
-local.properties
+# Environment secrets (NEVER commit real keys)
+.env
+.env.*
+!.env.example
+
+# Dependencies & build output
+node_modules/
+dist/
+dev-dist/
+build/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Packages & local archives
+*.ipk
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Local editor files
+.vscode/
+.idea/

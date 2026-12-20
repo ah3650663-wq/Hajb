@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>يلا عربي | Yalla Arabi TV</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Full-screen local WebRTC video player (1080p @ 60fps hardware decoded) -->
+    <video id="remoteVideo" class="remote-video" autoplay playsinline muted></video>
+
+    <!-- Minimal top status bar (hidden during clean playback except on remote activity) -->
+    <header id="statusBar" class="status-bar">
+      <div class="brand-lockup">
+        <img src="icon.png" alt="يلا عربي" class="brand-logo">
+        <span class="brand-name">يلا عربي</span>
+      </div>
+      <div class="status-right">
+        <span id="connStatusText" class="conn-status conn-idle">بانتظار اتصال حقيقي</span>
+        <span id="gamepadStatusText" class="meta-text">لا توجد يد بلوتوث</span>
+        <button id="toggleControlsBtn" type="button" class="btn-ghost">الإعدادات</button>
+      </div>
+    </header>
+
+    <!-- Initial lightweight Pairing Screen (#0B0F0E, 6-digit code, crisp QR, local LAN WS URL) -->
+    <section id="pairingView" class="pairing-view">
+      <div class="pairing-card">
+        <div class="pairing-qr-col">
+          <div id="qrBox" class="qr-box">
+            <canvas id="qrCanvas" width="240" height="240"></canvas>
+          </div>
+          <div class="code-label">رمز الاقتران (6 خانات)</div>
+          <div id="pairCodeText" class="pair-code" dir="ltr">------</div>
+          <button id="regenCodeBtn" type="button" class="btn-secondary">توليد رمز جديد</button>
+        </div>
+
+        <div class="pairing-info-col">
+          <h1 class="pairing-title">مستقبل تلفاز LG — يلا عربي</h1>
+          <p class="pairing-desc">
+            يعرض هذا التطبيق بث Android المحلي (WebRTC 1080p @ 60fps) مع الترجمة العربية المدمجة فوق الفيديو مباشرة بدون الاعتماد على طبقات HDMI الممنوعة أو روابط تطوير داخلية.
+          </p>
+
+          <form id="signalForm" class="signal-form">
+            <label for="signalUrlInput" class="field-label">
+              عنوان خادم الإشارة المحلي على نفس الشبكة (WebSocket من تطبيق Android)
+            </label>
+            <input
+              id="signalUrlInput"
+              type="text"
+              dir="ltr"
+              class="text-input"
+              placeholder="ws://192.168.1.25:8080/signal"
+              autocomplete="off"
+            >
+            <div class="form-actions">
+              <button id="connectBtn" type="submit" class="btn-primary">اتصال فعلي بالبث</button>
+              <button id="disconnectBtn" type="button" class="btn-secondary" hidden>فصل الاتصال</button>
+            </div>
+          </form>
+
+          <div id="pairErrorBox" class="error-box" hidden></div>
+          <div class="pairing-footnote">
+            الحالة لا تتغير إلى «متصل» إلا عند وصول نبضة اتصال (Heartbeat) حقيقية أو بث فيديو فعلي من Android.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Embedded Arabic subtitle overlay inside the same app over <video> -->
+    <div id="subtitleOverlay" class="subtitle-overlay pos-bottom size-xlarge" hidden>
+      <div class="subtitle-box">
+        <div id="subArabic" class="sub-arabic"></div>
+        <div id="subOriginal" class="sub-original" dir="ltr" hidden></div>
+      </div>
+    </div>
+
+    <!-- Lightweight collapsible subtitle & playback controls panel (LG remote friendly) -->
+    <aside id="controlsPanel" class="controls-panel" hidden>
+      <h2 class="panel-title">إعدادات العرض والترجمة</h2>
+
+      <div class="control-group">
+        <span class="field-label">حجم الترجمة</span>
+        <div class="btn-row">
+          <button type="button" class="btn-seg" data-size="large">كبير</button>
+          <button type="button" class="btn-seg active" data-size="xlarge">أكبر</button>
+          <button type="button" class="btn-seg" data-size="giant">ضخم</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="field-label">موضع الترجمة</span>
+        <div class="btn-row">
+          <button type="button" class="btn-seg active" data-pos="bottom">أسفل</button>
+          <button type="button" class="btn-seg" data-pos="center">وسط</button>
+          <button type="button" class="btn-seg" data-pos="top">أعلى</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <button id="toggleOriginalBtn" type="button" class="btn-secondary full-width">
+          النص الأصلي: مخفي
+        </button>
+      </div>
+
+      <div class="control-group">
+        <button id="toggleMuteBtn" type="button" class="btn-secondary full-width">
+          الصوت: مكتوم مبدئياً (اضغط لتشغيله)
+        </button>
+      </div>
+
+      <div class="control-group">
+        <button id="backToPairBtn" type="button" class="btn-secondary full-width">
+          العودة لشاشة الاقتران
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <script src="qrcode-lib.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

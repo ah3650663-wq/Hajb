@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Maximize2,
   Minimize2,
+  RefreshCw,
   Smartphone,
   Wifi,
   WifiOff,
@@ -16,11 +17,36 @@ import {
   TvSubtitleStyle,
 } from '../types';
 import { LANGUAGE_PACKS } from '../data/languagePacks';
-import { YallaArabiPairClient } from '../utils/pairClient';
+import {
+  generateSixDigitRoomCode,
+  PairTransportMode,
+  YallaArabiPairClient,
+} from '../utils/pairClient';
 import { SHIELD_PRESETS } from '../data/presets';
 
 interface TvReceiverViewProps {
   onExitTvMode: () => void;
+}
+
+const TV_ROOM_STORAGE_KEY = 'yalla-arabi-tv-room-code';
+
+function getOrCreateInitialRoomCode(): string {
+  if (typeof window === 'undefined') return '100000';
+  try {
+    const saved = window.sessionStorage.getItem(TV_ROOM_STORAGE_KEY);
+    if (saved && /^\d{6}$/.test(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  const fresh = generateSixDigitRoomCode();
+  try {
+    window.sessionStorage.setItem(TV_ROOM_STORAGE_KEY, fresh);
+  } catch {
+    // Ignore storage errors
+  }
+  return fresh;
 }
 
 const DEFAULT_SHIELD: SyncedShieldPayload = {
@@ -50,8 +76,8 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
     return new URLSearchParams(window.location.search).get('overlay') === '1';
   }, []);
 
-  const [wsConnected, setWsConnected] = useState(false);
-  const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [transportMode, setTransportMode] = useState<PairTransportMode>('local_tab');
+  const [roomCode, setRoomCode] = useState<string>(() => getOrCreateInitialRoomCode());
   const [phoneConnected, setPhoneConnected] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [subtitle, setSubtitle] = useState<SyncedSubtitlePayload | null>(null);
@@ -64,9 +90,11 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showCornerHud, setShowCornerHud] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [ephemeralNotice, setEphemeralNotice] = useState(false);
 
   const clientRef = useRef<YallaArabiPairClient | null>(null);
   const hudTimerRef = useRef<number | null>(null);
+  const initialRoomRef = useRef<string>(roomCode);
 
   const pairUrl = useMemo(() => {
     if (!roomCode || typeof window === 'undefined') return '';
@@ -90,8 +118,16 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
     const client = new YallaArabiPairClient(
       'tv',
       (msg) => {
+        if (msg.ephemeralRelay) {
+          setEphemeralNotice(true);
+        }
         if (msg.type === 'tv:created' && msg.code) {
           setRoomCode(msg.code);
+          try {
+            window.sessionStorage.setItem(TV_ROOM_STORAGE_KEY, msg.code);
+          } catch {
+            // Ignore storage errors
+          }
           setPhoneConnected(Boolean(msg.phoneConnected));
           setErrorMsg(null);
         } else if (msg.type === 'pair:status') {
@@ -123,12 +159,13 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
           setErrorMsg(msg.error);
         }
       },
-      (connected) => {
-        setWsConnected(connected);
+      () => {},
+      (mode) => {
+        setTransportMode(mode);
       }
     );
     clientRef.current = client;
-    client.connect();
+    client.connect(initialRoomRef.current);
 
     return () => {
       client.disconnect();
@@ -136,12 +173,26 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
     };
   }, []);
 
+  const handleRegenerateCode = () => {
+    const nextCode = generateSixDigitRoomCode();
+    setRoomCode(nextCode);
+    setPhoneConnected(false);
+    setErrorMsg(null);
+    try {
+      window.sessionStorage.setItem(TV_ROOM_STORAGE_KEY, nextCode);
+    } catch {
+      // Ignore storage errors
+    }
+    clientRef.current?.setRoomCode(nextCode);
+  };
+
   useEffect(() => {
     if (!pairUrl) return;
     let active = true;
     QRCode.toDataURL(pairUrl, {
       width: 320,
       margin: 2,
+      errorCorrectionLevel: 'M',
       color: {
         dark: '#050506',
         light: '#ffffff',
@@ -205,12 +256,12 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
     'سوداني';
 
   const screenBgClass = !phoneConnected
-    ? 'bg-[#050506]'
+    ? 'bg-[#0B0F0E]'
     : tvStyle.bgStyle === 'chroma'
     ? 'bg-[#00b140]'
     : tvStyle.bgStyle === 'transparent' || isOverlayParam
     ? 'bg-transparent'
-    : 'bg-black';
+    : 'bg-[#0B0F0E]';
 
   const justifyPosClass =
     tvStyle.position === 'top'
@@ -245,9 +296,9 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
       {/* Waiting for QR Scan: Show full setup card with real QR code */}
       {!phoneConnected ? (
         <>
-          <header className="px-6 sm:px-10 py-5 flex items-center justify-between gap-4 border-b border-neutral-900 bg-[#050506]">
+          <header className="px-6 sm:px-10 py-5 flex items-center justify-between gap-4 border-b border-[#CBD5D2]/15 bg-[#0B0F0E]">
             <div className="flex items-center gap-3">
-              <span className="w-10 h-10 rounded-xl bg-[#0b0f0e] border border-neutral-800 overflow-hidden inline-flex items-center justify-center shrink-0">
+              <span className="w-10 h-10 rounded-[8px] bg-[#0B0F0E] border border-[#CBD5D2]/20 overflow-hidden inline-flex items-center justify-center shrink-0">
                 <img
                   src="/assets/aistudio/app_icon_preview_b6c2c106.jpg"
                   alt="شعار يلا عربي"
@@ -255,10 +306,10 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
                 />
               </span>
               <div>
-                <h1 className="text-lg font-bold tracking-tight text-white">
+                <h1 className="text-lg font-bold tracking-tight text-[#FFFFFF]">
                   يلا عربي — شاشة التلفاز
                 </h1>
-                <p className="text-xs text-neutral-400">
+                <p className="text-xs text-[#CBD5D2]">
                   {isOverlayParam
                     ? 'وضع الطبقة الشفافة (Overlay) جاهز للربط بـ QR'
                     : 'ستُعرض الترجمة مباشرة على هذه الشاشة فور ربط الجوال'}
@@ -267,19 +318,25 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
             </div>
 
             <div className="flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 text-xs text-neutral-300 tabular-nums px-3 py-1.5 rounded-xl bg-[#0c0c0e] border border-neutral-800">
-                {wsConnected ? (
-                  <Wifi className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#CBD5D2] tabular-nums px-3 py-1.5 rounded-[8px] bg-[#121917] border border-[#CBD5D2]/15">
+                {transportMode === 'ws' || transportMode === 'http' ? (
+                  <Wifi className="w-3.5 h-3.5 text-[#10B981]" aria-hidden="true" />
                 ) : (
-                  <WifiOff className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                  <WifiOff className="w-3.5 h-3.5 text-[#CBD5D2]" aria-hidden="true" />
                 )}
-                <span>{wsConnected ? (roomCode ? `غرفة ${roomCode}` : 'متصل') : 'إعادة اتصال...'}</span>
+                <span>
+                  {transportMode === 'ws'
+                    ? `مباشر · ${roomCode}`
+                    : transportMode === 'http'
+                    ? `تزامن HTTP · ${roomCode}`
+                    : `جاهز محلياً · ${roomCode}`}
+                </span>
               </span>
 
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className="min-h-[40px] px-3 rounded-xl bg-[#0c0c0e] border border-neutral-800 text-neutral-300 hover:text-white inline-flex items-center gap-1.5 text-xs cursor-pointer"
+                className="min-h-[40px] px-3 rounded-[8px] bg-[#121917] border border-[#CBD5D2]/15 text-[#CBD5D2] hover:text-[#FFFFFF] inline-flex items-center gap-1.5 text-xs cursor-pointer"
                 aria-label={isFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة'}
               >
                 {isFullscreen ? (
@@ -293,7 +350,7 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
               <button
                 type="button"
                 onClick={onExitTvMode}
-                className="min-h-[40px] px-3 rounded-xl bg-[#0c0c0e] border border-neutral-800 text-neutral-300 hover:text-white inline-flex items-center gap-1.5 text-xs cursor-pointer"
+                className="min-h-[40px] px-3 rounded-[8px] bg-[#121917] border border-[#CBD5D2]/15 text-[#CBD5D2] hover:text-[#FFFFFF] inline-flex items-center gap-1.5 text-xs cursor-pointer"
               >
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 <span>العودة</span>
@@ -301,10 +358,10 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
             </div>
           </header>
 
-          <main className="flex-1 flex flex-col items-center justify-center px-6 py-8 bg-[#050506]">
-            <div className="w-full max-w-2xl bg-[#0c0c0e] border border-neutral-800 rounded-3xl p-8 sm:p-10 grid grid-cols-1 sm:grid-cols-2 gap-8 items-center">
+          <main className="flex-1 flex flex-col items-center justify-center px-6 py-8 bg-[#0B0F0E]">
+            <div className="w-full max-w-2xl bg-[#121917] border border-[#CBD5D2]/15 rounded-[12px] p-8 sm:p-10 grid grid-cols-1 sm:grid-cols-2 gap-8 items-center">
               <div className="flex flex-col items-center justify-center gap-4">
-                <div className="w-56 h-56 sm:w-64 sm:h-64 rounded-2xl bg-white p-3 flex items-center justify-center">
+                <div className="w-56 h-56 sm:w-64 sm:h-64 rounded-[12px] bg-[#FFFFFF] p-3 flex items-center justify-center">
                   {qrDataUrl ? (
                     <img
                       src={qrDataUrl}
@@ -312,35 +369,50 @@ export const TvReceiverView: React.FC<TvReceiverViewProps> = ({ onExitTvMode }) 
                       className="w-full h-full object-contain"
                     />
                   ) : (
-                    <span className="text-xs text-neutral-600">جاري توليد رمز QR...</span>
+                    <span className="text-xs text-[#0B0F0E]">جاري تجهيز رمز QR...</span>
                   )}
                 </div>
-                <div className="text-center">
-                  <p className="text-[11px] text-neutral-400">رمز الربط الخاص بهذه الشاشة</p>
-                  <p
-                    dir="ltr"
-                    className="text-3xl sm:text-4xl font-bold tracking-[0.22em] text-white tabular-nums mt-1"
+                <div className="text-center space-y-2">
+                  <div>
+                    <p className="text-[11px] text-[#CBD5D2]">رمز الربط الخاص بهذه الشاشة</p>
+                    <p
+                      dir="ltr"
+                      className="text-3xl sm:text-4xl font-bold tracking-[0.22em] text-[#10B981] tabular-nums mt-1"
+                    >
+                      {roomCode}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRegenerateCode}
+                    className="inline-flex items-center gap-1.5 text-[11px] text-[#CBD5D2] hover:text-[#10B981] transition-colors cursor-pointer"
                   >
-                    {roomCode ?? '------'}
-                  </p>
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                    <span>توليد رمز جديد</span>
+                  </button>
                 </div>
               </div>
 
               <div className="space-y-4 text-right">
-                <div className="inline-flex items-center gap-2 text-emerald-400 text-xs font-semibold">
+                <div className="inline-flex items-center gap-2 text-[#10B981] text-xs font-semibold">
                   <Smartphone className="w-4 h-4" aria-hidden="true" />
                   <span>الترجمة مباشرة على هذه الشاشة</span>
                 </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-white leading-snug">
+                <h2 className="text-xl sm:text-2xl font-bold text-[#FFFFFF] leading-snug">
                   امسح الرمز من «يلا عربي» على جوالك
                 </h2>
-                <ol className="space-y-2.5 text-sm text-neutral-300 leading-relaxed list-decimal list-inside">
-                  <li>افتح التطبيق على جوالك وأدخل تبويب «تلفاز وQR».</li>
+                <ol className="space-y-2.5 text-sm text-[#CBD5D2] leading-relaxed list-decimal list-inside">
+                  <li>افتح التطبيق على جوالك وأدخل تبويب «تلفاز LG».</li>
                   <li>امسح هذا الرمز أو أدخل الأرقام الستة.</li>
-                  <li>بعد الربط ستختفي هذه القوائم وتظهر الترجمة العربية فقط مباشرة على الشاشة.</li>
+                  <li>بعد الربط الحقيقي ستظهر الترجمة العربية فقط مباشرة على الشاشة.</li>
                 </ol>
+                {ephemeralNotice && transportMode === 'http' && (
+                  <p className="text-[11px] text-[#CBD5D2] leading-relaxed pt-1 border-t border-[#CBD5D2]/15">
+                    وضع Vercel النشط: التزامن بين الجوال والشاشة يعمل عبر HTTP. لربط لحظي ثابت بين أجهزة مختلفة، استخدم حزمة LG webOS (.ipk) مع WebRTC المحلي أو استضافة تدعم WebSocket.
+                  </p>
+                )}
                 {errorMsg && (
-                  <p className="text-xs text-amber-400 pt-2">{errorMsg}</p>
+                  <p className="text-xs text-[#CBD5D2] pt-2">{errorMsg}</p>
                 )}
               </div>
             </div>
