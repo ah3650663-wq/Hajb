@@ -12,8 +12,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Properties
@@ -28,7 +26,7 @@ import java.util.concurrent.TimeUnit
  *  3. Decrypt the RSA/OpenSSH private key using the user-supplied Passphrase.
  *  4. Open an authenticated SSH + SFTP session on port 9922 as user `prisoner`.
  *  5. Upload embedded `assets/yalla_arabi_tv.ipk` to `/media/developer/temp/yalla_arabi_tv.ipk`.
- *  6. Run official webOS `luna-send` against `luna://com.webos.appInstallService/dev/install`
+ *  6. Run official webOS `luna-send-pub` against `luna://com.webos.appInstallService/dev/install`
  *     and stream real installation progress until installed (or report the exact error).
  */
 class LgTvInstaller(private val context: Context) {
@@ -39,7 +37,7 @@ class LgTvInstaller(private val context: Context) {
         DECRYPT_KEY(3, "فك تشفير المفتاح باستخدام Passphrase"),
         SSH_CONNECT(4, "فتح اتصال SSH/SFTP بالتلفاز (منفذ 9922 / prisoner)"),
         UPLOAD_IPK(5, "رفع حزمة yalla_arabi_tv.ipk إلى التلفاز"),
-        LUNA_INSTALL(6, "تثبيت التطبيق عبر luna-send على webOS"),
+        LUNA_INSTALL(6, "تثبيت التطبيق عبر luna-send-pub على webOS"),
     }
 
     enum class StageState { PENDING, RUNNING, DONE, ERROR }
@@ -73,11 +71,17 @@ class LgTvInstaller(private val context: Context) {
 
         // Fixed command — zero user input interpolated to prevent shell injection.
         private const val LUNA_INSTALL_CMD =
-            "luna-send -i -f luna://com.webos.appInstallService/dev/install " +
-                "'{\"id\":\"$WEBOS_APP_ID\",\"ipkUrl\":\"$REMOTE_IPK_PATH\",\"subscribe\":true}'"
+            "if command -v luna-send-pub >/dev/null 2>&1; then " +
+                "luna-send-pub -i -f luna://com.webos.appInstallService/dev/install " +
+                "'{\"id\":\"$WEBOS_APP_ID\",\"ipkUrl\":\"$REMOTE_IPK_PATH\",\"subscribe\":true}'; " +
+                "else /usr/bin/luna-send-pub -i -f luna://com.webos.appInstallService/dev/install " +
+                "'{\"id\":\"$WEBOS_APP_ID\",\"ipkUrl\":\"$REMOTE_IPK_PATH\",\"subscribe\":true}'; fi"
 
         private const val LUNA_LAUNCH_CMD =
-            "luna-send -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"$WEBOS_APP_ID\"}'"
+            "if command -v luna-send-pub >/dev/null 2>&1; then " +
+                "luna-send-pub -n 1 luna://com.webos.applicationManager/launch '{\"id\":\"$WEBOS_APP_ID\"}'; " +
+                "else /usr/bin/luna-send-pub -n 1 luna://com.webos.applicationManager/launch " +
+                "'{\"id\":\"$WEBOS_APP_ID\"}'; fi"
 
         private val IPV4_REGEX = Regex(
             "^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$"
@@ -236,7 +240,7 @@ class LgTvInstaller(private val context: Context) {
             }
             onProgress(ProgressEvent(Stage.UPLOAD_IPK, StageState.DONE, 82, "تم رفع $ASSET_IPK_NAME إلى التلفاز بنجاح."))
 
-            // === Stage 6: Execute official webOS luna-send install ===
+            // === Stage 6: Execute official webOS luna-send-pub install ===
             onProgress(ProgressEvent(Stage.LUNA_INSTALL, StageState.RUNNING, 85, "جاري تنفيذ التثبيت عبر com.webos.appInstallService/dev/install ..."))
             val installDetail = runLunaInstall(session) { pct, label ->
                 val mapped = 85 + ((pct.coerceIn(0, 100)) * 14 / 100)
@@ -317,69 +321,106 @@ class LgTvInstaller(private val context: Context) {
         val errBuf = StringBuilder()
         var installed = false
         var lastState = ""
-        val deadline = System.currentTimeMillis() + 90_000L
+        val deadline = System.currentTimeMillis() + 120_000L
 
         try {
-            val reader = BufferedReader(InputStreamReader(stdout, Charsets.UTF_8))
-            while (System.currentTimeMillis() < deadline) {
-                if (reader.ready()) {
-                    val line = reader.readLine() ?: break
-                    rawLog.appendLine(line)
-                    jsonBuffer.append(line)
+            val stdoutPending = StringBuilder()
+            val readBuffer = ByteArray(4096)
 
-                    val trimmed = jsonBuffer.toString().trim()
-                    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-                        try {
-                            val obj = JSONObject(trimmed)
-                            jsonBuffer.setLength(0)
+            fun processLine(line: String): Boolean {
+                rawLog.appendLine(line)
+                val trimmedLine = line.trim()
+                if (jsonBuffer.isEmpty() && !trimmedLine.startsWith("{")) return false
+                jsonBuffer.append(trimmedLine)
 
-                            if (obj.has("returnValue") && !obj.getBoolean("returnValue")) {
-                                val errText = obj.optString("errorText", "رفض webOS طلب التثبيت")
-                                throw StageException(Stage.LUNA_INSTALL, "رفض webOS التثبيت: $errText")
-                            }
+                val json = jsonBuffer.toString().trim()
+                if (!json.startsWith("{") || !json.endsWith("}")) return false
+                try {
+                    val obj = JSONObject(json)
+                    jsonBuffer.setLength(0)
 
-                            val details = obj.optJSONObject("details")
-                            val statusValue = obj.optInt("statusValue", details?.optInt("statusValue", -1) ?: -1)
-                            val state = details?.optString("state", "") ?: ""
-                            val progress = details?.optInt("progress", -1) ?: -1
-                            val reason = details?.optString("reason", "") ?: ""
-
-                            if (state.isNotEmpty()) lastState = state
-                            if (progress >= 0) {
-                                onStatus(progress, "حالة webOS: $state ($progress%)")
-                            } else if (state.isNotEmpty()) {
-                                onStatus(if (installed) 100 else 50, "حالة webOS: $state")
-                            }
-
-                            if (state.contains("failed", ignoreCase = true) || reason.contains("fail", ignoreCase = true)) {
-                                throw StageException(
-                                    Stage.LUNA_INSTALL,
-                                    "فشل التثبيت على LG webOS: ${reason.ifBlank { state }}"
-                                )
-                            }
-                            if (state.equals("installed", ignoreCase = true) || statusValue == 30) {
-                                installed = true
-                                break
-                            }
-                        } catch (se: StageException) {
-                            throw se
-                        } catch (_: Exception) {
-                            // Partial JSON object across multiple lines — continue accumulating.
-                        }
+                    if (obj.has("returnValue") && !obj.getBoolean("returnValue")) {
+                        val errText = obj.optString("errorText")
+                            .ifBlank { obj.optString("reason") }
+                            .ifBlank { "رفض webOS طلب التثبيت" }
+                        throw StageException(Stage.LUNA_INSTALL, "رفض webOS التثبيت: $errText")
                     }
-                } else if (channel.isClosed) {
-                    break
-                } else {
-                    Thread.sleep(150)
+
+                    val details = obj.optJSONObject("details")
+                    val statusValue = obj.optInt("statusValue", details?.optInt("statusValue", -1) ?: -1)
+                    val state = details?.optString("state", "") ?: ""
+                    val progress = details?.optInt("progress", -1) ?: -1
+                    val reason = details?.optString("reason", "") ?: ""
+
+                    if (state.isNotEmpty()) lastState = state
+                    if (progress >= 0) {
+                        onStatus(progress, "حالة webOS: $state ($progress%)")
+                    } else if (state.isNotEmpty()) {
+                        onStatus(if (installed) 100 else 50, "حالة webOS: $state")
+                    }
+
+                    if (state.contains("failed", ignoreCase = true) || reason.contains("fail", ignoreCase = true)) {
+                        throw StageException(
+                            Stage.LUNA_INSTALL,
+                            "فشل التثبيت على LG webOS: ${reason.ifBlank { state }}"
+                        )
+                    }
+                    if (state.equals("installed", ignoreCase = true) || statusValue == 30) {
+                        installed = true
+                    }
+                } catch (se: StageException) {
+                    throw se
+                } catch (_: Exception) {
+                    jsonBuffer.setLength(0)
+                }
+                return installed
+            }
+
+            fun readAvailable(
+                input: java.io.InputStream,
+                pending: StringBuilder,
+                onLine: (String) -> Boolean,
+            ): Boolean {
+                while (input.available() > 0) {
+                    val count = input.read(readBuffer, 0, minOf(readBuffer.size, input.available()))
+                    if (count <= 0) break
+                    pending.append(String(readBuffer, 0, count, Charsets.UTF_8))
+                    while (true) {
+                        val newline = pending.indexOf("\n")
+                        if (newline < 0) break
+                        val line = pending.substring(0, newline).trimEnd('\r')
+                        pending.delete(0, newline + 1)
+                        if (onLine(line)) return true
+                    }
+                }
+                return false
+            }
+
+            fun readStderr() {
+                while (stderr.available() > 0) {
+                    val count = stderr.read(readBuffer, 0, minOf(readBuffer.size, stderr.available()))
+                    if (count <= 0) break
+                    errBuf.append(String(readBuffer, 0, count, Charsets.UTF_8))
                 }
             }
 
-            if (stderr.available() > 0) {
-                errBuf.append(stderr.bufferedReader(Charsets.UTF_8).readText().trim())
+            while (System.currentTimeMillis() < deadline && !installed) {
+                val completed = readAvailable(stdout, stdoutPending) { line -> processLine(line) }
+                readStderr()
+                if (completed) break
+                if (channel.isClosed) break
+                Thread.sleep(100)
+            }
+
+            if (!installed) readAvailable(stdout, stdoutPending) { line -> processLine(line) }
+            readStderr()
+            if (stdoutPending.isNotEmpty() && !installed) {
+                processLine(stdoutPending.toString().trimEnd('\r'))
             }
 
             if (!installed) {
-                val detail = errBuf.toString().ifBlank { rawLog.toString().trim() }.ifBlank { "انتهت المهلة دون تأكيد حالة التثبيت" }
+                val detail = errBuf.toString().trim().ifBlank { rawLog.toString().trim() }
+                    .ifBlank { "انتهت المهلة دون تأكيد حالة التثبيت خلال 120 ثانية" }
                 throw StageException(
                     Stage.LUNA_INSTALL,
                     "لم يؤكد webOS اكتمال التثبيت (آخر حالة: ${lastState.ifBlank { "غير معروفة" }}). التفاصيل: $detail"
