@@ -4,7 +4,8 @@
 
   var PAIR_CODE_KEY = 'ya_tv_pair_code_v1';
   var SIGNAL_URL_KEY = 'ya_tv_signal_url_v1';
-  var HEARTBEAT_TIMEOUT_MS = 10000;
+  var HEARTBEAT_TIMEOUT_MS = 7000;
+  var HEARTBEAT_INTERVAL_MS = 3000;
 
   var videoEl = document.getElementById('remoteVideo');
   var pairingView = document.getElementById('pairingView');
@@ -33,12 +34,17 @@
     pc: null,
     dc: null,
     connected: false,
+    paired: false,
+    peerConnected: false,
     hasVideoTrack: false,
+    hasVideoFrame: false,
     lastHeartbeatAt: 0,
     showOriginal: false,
     subtitleSize: 'xlarge',
     subtitlePos: 'bottom',
     heartbeatTimer: null,
+    pendingIceCandidates: [],
+    lastGamepadConnected: null,
     gamepadTimer: null
   };
 
@@ -93,39 +99,12 @@
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, size, size);
     ctx.fillStyle = '#0B0F0E';
-
-    // Crisp fallback finder-pattern grid + payload readout when qrcode library is not bundled
-    var cells = 21;
-    var pad = 16;
-    var cell = (size - pad * 2) / cells;
-    var i, r, c;
-
-    function drawFinder(ox, oy) {
-      ctx.fillStyle = '#0B0F0E';
-      ctx.fillRect(pad + ox * cell, pad + oy * cell, 7 * cell, 7 * cell);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(pad + (ox + 1) * cell, pad + (oy + 1) * cell, 5 * cell, 5 * cell);
-      ctx.fillStyle = '#0B0F0E';
-      ctx.fillRect(pad + (ox + 2) * cell, pad + (oy + 2) * cell, 3 * cell, 3 * cell);
-    }
-
-    drawFinder(0, 0);
-    drawFinder(14, 0);
-    drawFinder(0, 14);
-
-    var hash = 2166136261;
-    for (i = 0; i < text.length; i += 1) {
-      hash ^= text.charCodeAt(i);
-      hash = (hash * 16777619) >>> 0;
-    }
-    ctx.fillStyle = '#0B0F0E';
-    for (r = 8; r < cells; r += 1) {
-      for (c = 8; c < cells; c += 1) {
-        if (((hash >> ((r + c) % 24)) ^ (r * 7 + c * 13)) & 1) {
-          ctx.fillRect(pad + c * cell, pad + r * cell, cell, cell);
-        }
-      }
-    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText('QR غير متاح', size / 2, size / 2 - 12);
+    ctx.font = '14px sans-serif';
+    ctx.fillText('أدخل العنوان والرمز يدوياً', size / 2, size / 2 + 18);
   }
 
   function renderQr() {
@@ -150,7 +129,7 @@
   }
 
   function applySubtitle(msg) {
-    if (!msg) {
+    if (!msg || !state.connected) {
       subtitleOverlay.hidden = true;
       return;
     }
@@ -170,36 +149,76 @@
     subtitleOverlay.hidden = false;
   }
 
+  function applySubtitleSettings(msg) {
+    if (!msg) return;
+    if (msg.fontScale === 'large' || msg.fontScale === 'xlarge' || msg.fontScale === 'giant') {
+      state.subtitleSize = msg.fontScale;
+    }
+    if (msg.position === 'top' || msg.position === 'center' || msg.position === 'bottom') {
+      state.subtitlePos = msg.position;
+    }
+    if (typeof msg.showOriginal === 'boolean') state.showOriginal = msg.showOriginal;
+    subOriginal.hidden = !state.showOriginal || !subOriginal.textContent;
+    var alpha = Number(msg.backgroundAlpha);
+    if (isFinite(alpha)) {
+      alpha = Math.max(0, Math.min(1, alpha));
+      document.querySelector('.subtitle-box').style.backgroundColor =
+        'rgba(11, 15, 14, ' + alpha + ')';
+    }
+    updateSubtitleClasses();
+  }
+
   function updateSubtitleClasses() {
     subtitleOverlay.className = 'subtitle-overlay pos-' + state.subtitlePos + ' size-' + state.subtitleSize;
   }
 
   function markHeartbeat() {
     state.lastHeartbeatAt = Date.now();
-    if (!state.connected) {
-      state.connected = true;
+    if (!state.connected) updatePlaybackState();
+  }
+
+  function updatePlaybackState() {
+    var ready = state.peerConnected && state.hasVideoTrack &&
+      state.hasVideoFrame && videoEl.videoWidth > 0;
+    state.connected = ready;
+    pairingView.hidden = ready;
+    if (ready) {
+      setStatus('بث WebRTC فعلي · ' + videoEl.videoWidth + '×' + videoEl.videoHeight, 'conn-live');
+    } else {
       setStatus(
-        state.hasVideoTrack ? 'متصل · بث 1080p @ 60fps' : 'متصل · نبضة حية',
-        'conn-live'
+        state.paired
+          ? (state.peerConnected ? 'WebRTC متصل · جارٍ انتظار أول إطار' : 'تم الاقتران · جارٍ تفاوض WebRTC')
+          : 'بانتظار اقتران WebSocket فعلي',
+        'conn-idle'
       );
     }
   }
 
   function sendJson(obj) {
     var raw = JSON.stringify(obj);
-    if (state.dc && state.dc.readyState === 'open') {
-      try { state.dc.send(raw); } catch (e) {}
-      return;
-    }
     if (state.ws && state.ws.readyState === 1) {
       try { state.ws.send(raw); } catch (e) {}
     }
   }
 
+  function sendDataChannel(obj) {
+    if (!state.dc || state.dc.readyState !== 'open') return false;
+    try {
+      state.dc.send(JSON.stringify(obj));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function cleanupSession(reason) {
     state.connected = false;
+    state.paired = false;
+    state.peerConnected = false;
     state.hasVideoTrack = false;
+    state.hasVideoFrame = false;
     state.lastHeartbeatAt = 0;
+    state.pendingIceCandidates = [];
 
     if (state.heartbeatTimer) {
       window.clearInterval(state.heartbeatTimer);
@@ -236,55 +255,83 @@
     }
     if (!msg || typeof msg !== 'object') return;
 
-    if (msg.type === 'heartbeat' || msg.type === 'pong') {
+    if (msg.type === 'heartbeat' || msg.type === 'pong' || msg.type === 'server-ready') {
       markHeartbeat();
       return;
     }
-    if (msg.type === 'subtitle') {
+    if (msg.type === 'pair') {
+      state.paired = msg.paired === true && String(msg.code || '') === state.code;
       markHeartbeat();
+      updatePlaybackState();
+      return;
+    }
+    if (msg.type === 'error') {
+      showError(msg.error || 'رفض خادم Android رسالة الاقتران.');
+      return;
+    }
+    if (msg.type === 'subtitle') {
       applySubtitle(msg);
+      return;
+    }
+    if (msg.type === 'subtitle-settings') {
+      applySubtitleSettings(msg);
       return;
     }
     if (msg.type === 'offer' && msg.sdp && state.pc) {
       markHeartbeat();
-      state.pc
+      var peer = state.pc;
+      peer
         .setRemoteDescription(new window.RTCSessionDescription({ type: 'offer', sdp: msg.sdp }))
-        .then(function () { return state.pc.createAnswer(); })
-        .then(function (answer) { return state.pc.setLocalDescription(answer); })
+        .then(function () {
+          var candidates = state.pendingIceCandidates.slice();
+          state.pendingIceCandidates = [];
+          return candidates.reduce(function (chain, candidate) {
+            return chain.then(function () { return peer.addIceCandidate(candidate); });
+          }, Promise.resolve());
+        })
+        .then(function () { return peer.createAnswer(); })
+        .then(function (answer) { return peer.setLocalDescription(answer); })
         .then(function () {
           sendJson({
             type: 'answer',
             code: state.code,
-            sdp: state.pc.localDescription.sdp
+            sdp: peer.localDescription.sdp
           });
+          updatePlaybackState();
         })
-        .catch(function () {
-          showError('تعذر إتمام تفاوض WebRTC مع تطبيق Android.');
+        .catch(function (error) {
+          showError('تعذر إتمام تفاوض WebRTC: ' + (error && error.message ? error.message : 'خطأ غير محدد'));
         });
       return;
     }
-    if (msg.type === 'ice' && msg.candidate && state.pc) {
-      state.pc
-        .addIceCandidate(new window.RTCIceCandidate(msg.candidate))
-        .catch(function () {});
+    if ((msg.type === 'ice' || msg.type === 'ice-candidate') && msg.candidate && state.pc) {
+      var candidate = new window.RTCIceCandidate(msg.candidate);
+      if (state.pc.remoteDescription) {
+        state.pc.addIceCandidate(candidate).catch(function () {});
+      } else {
+        state.pendingIceCandidates.push(candidate);
+      }
     }
   }
 
   function setupPeerConnection() {
     if (typeof window.RTCPeerConnection !== 'function') {
       showError('إصدار webOS في هذه الشاشة لا يدعم WebRTC. يرجى تحديث النظام أو استخدام جهاز Android TV.');
-      return;
+      return false;
     }
     var pc = new window.RTCPeerConnection({ iceServers: [] });
     state.pc = pc;
 
     pc.ontrack = function (event) {
-      if (event.streams && event.streams[0]) {
-        videoEl.srcObject = event.streams[0];
+      var stream = event.streams && event.streams[0]
+        ? event.streams[0]
+        : new window.MediaStream([event.track]);
+      if (stream) {
+        videoEl.srcObject = stream;
         state.hasVideoTrack = true;
-        pairingView.hidden = true;
         markHeartbeat();
         videoEl.play().catch(function () {});
+        updatePlaybackState();
       }
     };
 
@@ -293,6 +340,7 @@
       state.dc = dc;
       dc.onopen = function () {
         markHeartbeat();
+        pollGamepads();
       };
       dc.onmessage = function (e) {
         handleIncomingPayload(e.data);
@@ -305,18 +353,23 @@
     pc.onicecandidate = function (event) {
       if (event.candidate) {
         sendJson({
-          type: 'ice',
+          type: 'ice-candidate',
           code: state.code,
-          candidate: event.candidate
+          candidate: event.candidate.toJSON ? event.candidate.toJSON() : event.candidate
         });
       }
     };
 
     pc.onconnectionstatechange = function () {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        cleanupSession('انقطع بث WebRTC');
+      state.peerConnected = pc.connectionState === 'connected';
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed' ||
+          pc.connectionState === 'disconnected') {
+        cleanupSession('انقطع اتصال WebRTC الفعلي');
+        return;
       }
+      updatePlaybackState();
     };
+    return true;
   }
 
   function connectToSignalServer(url) {
@@ -336,7 +389,11 @@
     connectBtn.disabled = true;
     disconnectBtn.hidden = false;
 
-    setupPeerConnection();
+    if (!setupPeerConnection()) {
+      connectBtn.disabled = false;
+      disconnectBtn.hidden = true;
+      return;
+    }
 
     var ws;
     try {
@@ -350,24 +407,28 @@
     state.ws = ws;
 
     ws.onopen = function () {
-      setStatus('بانتظار نبضة Android...', 'conn-idle');
+      setStatus('اتصل WebSocket؛ بانتظار الاقتران وبدء البث...', 'conn-idle');
+      state.lastHeartbeatAt = Date.now();
       ws.send(JSON.stringify({
-        type: 'tv:register',
+        type: 'pair',
+        role: 'tv',
         code: state.code,
         target: 'lg-webos',
-        codecPreference: ['H265', 'H264'],
+        codecPreference: ['H264'],
         targetResolution: '1920x1080',
         targetFps: 60
       }));
+      var lastPingAt = 0;
       state.heartbeatTimer = window.setInterval(function () {
-        if (ws.readyState === 1) {
+        var now = Date.now();
+        if (ws.readyState === 1 && now - lastPingAt >= HEARTBEAT_INTERVAL_MS) {
           ws.send(JSON.stringify({ type: 'ping', code: state.code, ts: Date.now() }));
+          lastPingAt = now;
         }
-        if (state.connected && Date.now() - state.lastHeartbeatAt > HEARTBEAT_TIMEOUT_MS) {
-          setStatus('فقدان نبضة الاتصال', 'conn-error');
-          state.connected = false;
+        if (state.lastHeartbeatAt && now - state.lastHeartbeatAt > HEARTBEAT_TIMEOUT_MS) {
+          cleanupSession('انقطعت نبضات WebSocket من Android');
         }
-      }, 3000);
+      }, 1000);
     };
 
     ws.onmessage = function (event) {
@@ -385,6 +446,15 @@
     };
   }
 
+  videoEl.addEventListener('loadeddata', function () {
+    state.hasVideoFrame = videoEl.videoWidth > 0 && videoEl.videoHeight > 0;
+    updatePlaybackState();
+  });
+  videoEl.addEventListener('error', function () {
+    state.hasVideoFrame = false;
+    updatePlaybackState();
+  });
+
   function pollGamepads() {
     if (!navigator.getGamepads) return;
     var pads = navigator.getGamepads();
@@ -398,19 +468,30 @@
     }
     if (active) {
       gamepadStatusText.textContent = 'يد متصلة: ' + (active.id ? active.id.slice(0, 22) : 'Bluetooth');
+      if (state.lastGamepadConnected !== true) {
+        if (sendDataChannel({ type: 'gamepad', connected: true })) {
+          state.lastGamepadConnected = true;
+        }
+      }
       if (state.dc && state.dc.readyState === 'open') {
         var buttons = [];
         for (i = 0; i < active.buttons.length; i += 1) {
           buttons.push(active.buttons[i] ? active.buttons[i].value : 0);
         }
-        sendJson({
+        sendDataChannel({
           type: 'gamepad',
+          connected: true,
           axes: active.axes ? Array.prototype.slice.call(active.axes, 0, 4) : [],
           buttons: buttons
         });
       }
     } else {
       gamepadStatusText.textContent = 'لا توجد يد بلوتوث';
+      if (state.lastGamepadConnected !== false) {
+        if (sendDataChannel({ type: 'gamepad', connected: false })) {
+          state.lastGamepadConnected = false;
+        }
+      }
     }
   }
 
@@ -423,6 +504,7 @@
   renderQr();
 
   regenCodeBtn.addEventListener('click', function () {
+    if (state.ws) cleanupSession('تم تغيير رمز الاقتران؛ أعد الاتصال بالعنوان المحلي.');
     state.code = generateCode();
     try {
       window.sessionStorage.setItem(PAIR_CODE_KEY, state.code);

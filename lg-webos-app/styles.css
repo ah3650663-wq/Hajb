@@ -9,6 +9,46 @@
   --border: #243530;
 }
 
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./fonts/thmanyah-sans-Light.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./fonts/thmanyah-sans-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./fonts/thmanyah-sans-Medium.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./fonts/thmanyah-sans-Bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Thmanyah Sans";
+  src: url("./fonts/thmanyah-sans-Black.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -21,7 +61,7 @@ body {
   height: 100%;
   background-color: #0B0F0E;
   color: #FFFFFF;
-  font-family: "IBM Plex Sans Arabic", Arial, sans-serif;
+  font-family: "Thmanyah Sans", "IBM Plex Sans Arabic", Arial, sans-serif;
   overflow: hidden;
   direction: rtl;
 }

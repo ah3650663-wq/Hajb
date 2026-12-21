@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -35,6 +36,8 @@ class MainActivity : Activity() {
     private var installJob: Job? = null
     private var webView: WebView? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
+    @Volatile private var projectionRequestPending = false
+    @Volatile private var projectionRequestError: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,6 +107,8 @@ class MainActivity : Activity() {
                     val path = uri.path.orEmpty()
                     val assetUri = when {
                         path == "/" -> uri.buildUpon().path("/assets/web/index.html").build()
+                        path.startsWith("/fonts/") ->
+                            uri.buildUpon().path("/assets/web$path").build()
                         path.startsWith("/assets/") && !path.startsWith("/assets/web/") ->
                             uri.buildUpon().path("/assets/web$path").build()
                         else -> uri
@@ -160,6 +165,32 @@ class MainActivity : Activity() {
             request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
         } else {
             request.deny()
+        }
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SCREEN_CAPTURE_REQUEST) return
+        projectionRequestPending = false
+        if (resultCode != RESULT_OK || data == null) {
+            projectionRequestError = "لم يُمنح إذن التقاط الشاشة."
+            dispatchWebEvent(
+                "yalla-native-stream-status",
+                JSONObject().put("error", projectionRequestError),
+            )
+            return
+        }
+
+        projectionRequestError = null
+        try {
+            WebRtcStreamService.startScreenStreamService(this, data)
+        } catch (error: Exception) {
+            projectionRequestError = error.message ?: error.javaClass.simpleName
+            dispatchWebEvent(
+                "yalla-native-stream-status",
+                JSONObject().put("error", projectionRequestError),
+            )
         }
     }
 
@@ -238,6 +269,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun startSignalingServer(): Boolean = try {
             val intent = Intent(this@MainActivity, WebRtcStreamService::class.java)
+                .setAction(WebRtcStreamService.ACTION_START_SERVER)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
             } else {
@@ -256,6 +288,51 @@ class MainActivity : Activity() {
         fun getSignalingStatus(): String = WebRtcStreamService.signalingStatusJson()
 
         @JavascriptInterface
+        fun startScreenStream(): Boolean {
+            if (WebRtcStreamService.isScreenStreamActive()) return true
+            if (projectionRequestPending) return false
+            projectionRequestPending = true
+            projectionRequestError = null
+            runOnUiThread {
+                try {
+                    val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    startActivityForResult(manager.createScreenCaptureIntent(), SCREEN_CAPTURE_REQUEST)
+                } catch (error: Exception) {
+                    projectionRequestPending = false
+                    projectionRequestError = error.message ?: error.javaClass.simpleName
+                    dispatchWebEvent(
+                        "yalla-native-stream-status",
+                        JSONObject().put("error", projectionRequestError),
+                    )
+                }
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun stopScreenStream(): Boolean = WebRtcStreamService.stopScreenStream()
+
+        @JavascriptInterface
+        fun getStreamStatus(): String {
+            val status = JSONObject(WebRtcStreamService.signalingStatusJson())
+                .put("permissionPending", projectionRequestPending)
+            projectionRequestError?.let { status.put("streamError", it) }
+            return status.toString()
+        }
+
+        @JavascriptInterface
+        fun sendSubtitle(payload: String): Boolean {
+            if (payload.length > MAX_SUBTITLE_PAYLOAD_LENGTH) return false
+            return try {
+                val message = JSONObject(payload)
+                if (message.optString("type") !in setOf("subtitle", "subtitle-settings")) return false
+                WebRtcStreamService.sendSubtitle(message.toString())
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
         fun setControllerMode(mode: String): Boolean {
             val controllerMode = when (mode) {
                 "direct_console" -> ControllerMode.DIRECT_CONSOLE
@@ -266,6 +343,7 @@ class MainActivity : Activity() {
                 .edit()
                 .putString(CONTROLLER_MODE_KEY, controllerMode.name)
                 .apply()
+            WebRtcStreamService.sendControllerMode(controllerMode.name)
             return true
         }
 
@@ -331,6 +409,8 @@ class MainActivity : Activity() {
         private const val CONTROLLER_MODE_KEY = "controller_mode"
         private const val IPK_ASSET_NAME = "yalla_arabi_tv.ipk"
         private const val CAMERA_PERMISSION_REQUEST = 1001
+        private const val SCREEN_CAPTURE_REQUEST = 1002
+        private const val MAX_SUBTITLE_PAYLOAD_LENGTH = 4096
         private val FONT_HOSTS = setOf("fonts.googleapis.com", "fonts.gstatic.com")
     }
 }

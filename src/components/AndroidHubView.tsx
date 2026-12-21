@@ -52,10 +52,10 @@ export const AndroidHubView: React.FC<AndroidHubViewProps> = ({ gamepad }) => {
     if (!bridge) return;
     const refresh = () => {
       setSignalingStatus(
-        parseNativeJson<SignalingStatus>(bridge.getSignalingStatus(), {
+        parseNativeJson<SignalingStatus>(bridge.getStreamStatus(), {
           running: false,
           port: 8080,
-          error: 'تعذر قراءة حالة خادم الإشارة.',
+          error: 'تعذر قراءة حالة خادم الإشارة والبث.',
         })
       );
       setEmbeddedIpk(
@@ -87,6 +87,20 @@ export const AndroidHubView: React.FC<AndroidHubViewProps> = ({ gamepad }) => {
     const stopped = nativeBridge?.stopSignalingServer() ?? false;
     setSignalingRequestError(
       stopped ? null : 'خدمة خادم الإشارة لم تكن تعمل أو تعذر إيقافها.'
+    );
+  };
+
+  const startScreenStream = () => {
+    const requested = nativeBridge?.startScreenStream() ?? false;
+    setSignalingRequestError(
+      requested ? null : 'تعذر طلب إذن التقاط الشاشة؛ تحقق من أن طلب إذن سابقاً لم يعد معلقاً.'
+    );
+  };
+
+  const stopScreenStream = () => {
+    const stopped = nativeBridge?.stopScreenStream() ?? false;
+    setSignalingRequestError(
+      stopped ? null : 'لا يوجد التقاط شاشة فعّال لإيقافه.'
     );
   };
 
@@ -250,7 +264,7 @@ export const AndroidHubView: React.FC<AndroidHubViewProps> = ({ gamepad }) => {
             <p className="text-xs text-[#CBD5D2] leading-relaxed">
               {nativeAndroid
                 ? 'تفضيل محفوظ فقط؛ تمرير مدخلات Bluetooth عبر WebRTC DataChannel غير مفعّل في التطبيق الحالي.'
-                : 'تتصل اليد بهاتف Android عبر البلوتوث أو بتلفاز LG عبر Gamepad API، ثم تُمرَّر المدخلات عبر WebRTC DataChannel.'}
+                : 'يرسل تطبيق التلفاز حالة وأزرار Gamepad API عبر DataChannel؛ لا يمرّر Android هذه المدخلات إلى الكونسل.'}
             </p>
           </button>
         </div>
@@ -293,6 +307,77 @@ export const AndroidHubView: React.FC<AndroidHubViewProps> = ({ gamepad }) => {
             <p className="text-xs text-red-300">
               {signalingRequestError || signalingStatus.error}
             </p>
+          )}
+        </section>
+      )}
+
+      {nativeAndroid && (
+        <section className="rounded-[12px] bg-[#121917] border border-[#243530] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#FFFFFF]">بث شاشة الهاتف الفعلي إلى تلفاز LG</h2>
+              <p className="text-xs text-[#CBD5D2]">
+                يطلب إذن MediaProjection من Android ثم يرسل مسار WebRTC حقيقياً؛ لن تظهر حالة الاتصال قبل اتصال PeerConnection.
+              </p>
+            </div>
+            <span className={signalingStatus.connected ? 'text-sm font-bold text-[#10B981]' : 'text-sm text-[#CBD5D2]'}>
+              {signalingStatus.connected
+                ? 'PeerConnection متصل'
+                : signalingStatus.permissionPending
+                ? 'بانتظار موافقتك على التقاط الشاشة'
+                : signalingStatus.streaming
+                ? 'التقاط الشاشة جارٍ — بانتظار التلفاز'
+                : 'البث متوقف'}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={startScreenStream}
+              disabled={Boolean(signalingStatus.streaming || signalingStatus.permissionPending)}
+              className="min-h-[42px] px-4 text-sm font-semibold rounded-[8px] bg-[#10B981] disabled:opacity-50 text-[#0B0F0E]"
+            >
+              بدء البث الحقيقي
+            </button>
+            <button
+              type="button"
+              onClick={stopScreenStream}
+              disabled={!signalingStatus.streaming}
+              className="min-h-[42px] px-4 text-sm font-semibold rounded-[8px] bg-[#0B0F0E] border border-red-500/40 disabled:opacity-50 text-red-300"
+            >
+              إيقاف البث
+            </button>
+          </div>
+          <div className="grid gap-3 text-xs sm:grid-cols-2">
+            <div className="rounded-[8px] bg-[#0B0F0E] border border-[#243530] p-3">
+              <div className="text-[#CBD5D2]">عنوان الاتصال على التلفاز</div>
+              {signalingStatus.localIps?.length ? signalingStatus.localIps.map((ip) => (
+                <div key={ip} dir="ltr" className="font-mono text-[#FFFFFF] mt-1">
+                  ws://{ip}:{signalingStatus.port || 8080}
+                </div>
+              )) : <div className="mt-1 text-[#CBD5D2]">شغّل خادم الإشارة على شبكة Wi-Fi أولاً.</div>}
+            </div>
+            <div className="rounded-[8px] bg-[#0B0F0E] border border-[#243530] p-3">
+              <div className="text-[#CBD5D2]">الاقتران الفعلي</div>
+              <div className="mt-1 text-[#FFFFFF]">
+                {signalingStatus.paired && signalingStatus.pairingCode
+                  ? `تلفاز مسجّل — الرمز ${signalingStatus.pairingCode}`
+                  : 'لا يوجد تلفاز مسجّل على WebSocket حالياً.'}
+              </div>
+              {signalingStatus.streaming && (
+                <div className="mt-1 text-[#CBD5D2]">
+                  إطارات ملتقطة فعلياً: {signalingStatus.captureFrames ?? 0} · الهدف 1080p @ 60fps · H.264 · 15–25 Mbps
+                </div>
+              )}
+              {signalingStatus.connected && (
+                <div className="mt-1 text-[#CBD5D2]">
+                  يد تحكم مكتشفة على webOS: {signalingStatus.remoteGamepadConnected ? 'متصلة فعلياً' : 'غير متصلة'}
+                </div>
+              )}
+            </div>
+          </div>
+          {signalingStatus.streamError && (
+            <p className="text-xs text-red-300">{signalingStatus.streamError}</p>
           )}
         </section>
       )}

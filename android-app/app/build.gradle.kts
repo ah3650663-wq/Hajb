@@ -52,8 +52,8 @@ dependencies {
     implementation("com.github.mwiede:jsch:0.2.21")
     // Local LAN WebSocket signaling server for LG webOS .ipk pairing + heartbeat
     implementation("org.java-websocket:Java-WebSocket:1.5.7")
+    // Native WebRTC capture and peer connection (MediaProjection -> H.264 video + DataChannel)
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
     // On-device OCR extraction
     implementation("com.google.mlkit:text-recognition:16.0.1")
-    // Uncomment when wiring native hardware-accelerated WebRTC video sender:
-    // implementation("io.getstream:stream-webrtc-android:1.2.2")
 }

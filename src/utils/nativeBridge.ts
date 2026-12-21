@@ -25,7 +25,17 @@ export interface EmbeddedIpkStatus {
 export interface SignalingStatus {
   running: boolean;
   port: number;
+  localIps?: string[];
+  paired?: boolean;
+  pairingCode?: string | null;
+  streaming?: boolean;
+  captureFrames?: number;
+  connected?: boolean;
+  peerConnectionState?: string;
+  remoteGamepadConnected?: boolean;
+  permissionPending?: boolean;
   error?: string;
+  streamError?: string | null;
 }
 
 export interface YallaArabiNativeBridge {
@@ -34,6 +44,10 @@ export interface YallaArabiNativeBridge {
   startSignalingServer(): boolean;
   stopSignalingServer(): boolean;
   getSignalingStatus(): string;
+  startScreenStream(): boolean;
+  stopScreenStream(): boolean;
+  getStreamStatus(): string;
+  sendSubtitle(payload: string): boolean;
   setControllerMode(mode: NativeControllerMode): boolean;
   getControllerMode(): string;
   getEmbeddedIpkStatus(): string;

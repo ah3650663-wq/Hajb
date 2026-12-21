@@ -12,7 +12,7 @@ import { translateWithServer } from '../utils/geminiTranslator';
 import { translationHashCache, TranslationCacheStats } from '../utils/translationCache';
 import { getControllerShortLabel, GamepadStatus } from '../hooks/useGamepad';
 import { ApkDownloadButton } from './ApkDownloadButton';
-import { isNativeAndroid } from '../utils/nativeBridge';
+import { getNativeBridge, isNativeAndroid } from '../utils/nativeBridge';
 
 interface LiveWorkspaceViewProps {
   dialect: DialectId;
@@ -44,6 +44,7 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const nativeAndroid = isNativeAndroid();
+  const nativeBridge = getNativeBridge();
 
   const [streamSource, setStreamSource] = useState<StreamSource>('none');
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -58,6 +59,25 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
   const [cacheStats, setCacheStats] = useState<TranslationCacheStats>(() =>
     translationHashCache.getStats()
   );
+
+  const sendNativeSubtitle = (
+    type: 'subtitle' | 'subtitle-settings',
+    arabic?: string,
+    original?: string,
+    style: TvSubtitleStyle = tvStyle,
+  ) => {
+    if (!nativeBridge) return;
+    nativeBridge.sendSubtitle(JSON.stringify({
+      type,
+      arabic,
+      original,
+      fontScale: style.fontScale,
+      position: style.position,
+      showOriginal: style.showOriginal,
+      background: '#0B0F0E',
+      backgroundAlpha: 0.88,
+    }));
+  };
 
   const stopLiveStream = () => {
     if (streamRef.current) {
@@ -151,6 +171,7 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
         profanityMode,
         timestamp: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
       });
+      sendNativeSubtitle('subtitle', cached.translatedArabic, text);
       return;
     }
 
@@ -194,6 +215,7 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
         profanityMode,
         timestamp: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
       });
+      sendNativeSubtitle('subtitle', res.translatedArabic, text);
     } catch (err) {
       setTrError(
         err instanceof Error
@@ -309,7 +331,7 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
               </h2>
               <p className="text-xs sm:text-sm text-[#CBD5D2] leading-relaxed">
                 {nativeAndroid
-                  ? 'نسخة Android الحالية لا تلتقط شاشة الألعاب ولا تبث فيديو؛ يمكن فتح معاينة الكاميرا وإدخال النص يدوياً للترجمة.'
+                  ? 'لبث شاشة الهاتف إلى تلفاز LG، استخدم «بدء البث الحقيقي» في تبويب Android وامنح إذن MediaProjection؛ حالة الاتصال لا تظهر إلا بعد تفاوض WebRTC فعلي.'
                   : <>لا تظهر حالة «متصل» إلا عند وجود بث فيديو فعلي أو نبضة اتصال حقيقية. شارك نافذة Remote Play / Capture Card مباشرة هنا، أو ثبّت تطبيق Android + حزمة LG webOS (.ipk) للبث المحلي بدقة مستهدفة <bdi dir="ltr" className="ltr-isolate">1080p @ 60fps</bdi>.</>}
               </p>
             </div>
@@ -365,9 +387,11 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <button
               type="button"
-              onClick={() =>
-                onUpdateTvStyle({ ...tvStyle, showOriginal: !tvStyle.showOriginal })
-              }
+              onClick={() => {
+                const nextStyle = { ...tvStyle, showOriginal: !tvStyle.showOriginal };
+                onUpdateTvStyle(nextStyle);
+                sendNativeSubtitle('subtitle-settings', undefined, undefined, nextStyle);
+              }}
               className="min-h-[36px] px-3 rounded-[8px] bg-[#0B0F0E] border border-[#CBD5D2]/20 hover:border-[#10B981] text-[#FFFFFF] cursor-pointer"
             >
               {tvStyle.showOriginal ? 'إخفاء النص الأصلي' : 'إظهار النص الأصلي'}

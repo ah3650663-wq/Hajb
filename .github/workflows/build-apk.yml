@@ -20,6 +20,24 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Move and verify the five real Thmanyah Sans fonts
+        run: |
+          mkdir -p public/fonts lg-webos-app/fonts
+          for font in \
+            thmanyah-sans-Light.woff2 \
+            thmanyah-sans-Regular.woff2 \
+            thmanyah-sans-Medium.woff2 \
+            thmanyah-sans-Bold.woff2 \
+            thmanyah-sans-Black.woff2; do
+            if [ -s "$font" ]; then
+              mv "$font" "public/fonts/$font"
+              cp "public/fonts/$font" "lg-webos-app/fonts/$font"
+            fi
+            test -s "public/fonts/$font" || { echo "::error::Missing real font: $font"; exit 1; }
+            test -s "lg-webos-app/fonts/$font" || { echo "::error::Missing LG font copy: $font"; exit 1; }
+            cmp -s "public/fonts/$font" "lg-webos-app/fonts/$font" || { echo "::error::Font copies differ: $font"; exit 1; }
+          done
+
       - name: Install LG webOS TV CLI and package yalla_arabi_tv.ipk
         run: |
           npm install -g @webos-tools/cli
@@ -34,10 +52,26 @@ jobs:
           npm run lint
           npm run build
           test -s dist/index.html
+          for font in \
+            thmanyah-sans-Light.woff2 \
+            thmanyah-sans-Regular.woff2 \
+            thmanyah-sans-Medium.woff2 \
+            thmanyah-sans-Bold.woff2 \
+            thmanyah-sans-Black.woff2; do
+            test -s "dist/fonts/$font"
+          done
           rm -rf android-app/app/src/main/assets/web
           mkdir -p android-app/app/src/main/assets/web
           rsync -a --exclude='/downloads/' dist/ android-app/app/src/main/assets/web/
           test -s android-app/app/src/main/assets/web/index.html
+          for font in \
+            thmanyah-sans-Light.woff2 \
+            thmanyah-sans-Regular.woff2 \
+            thmanyah-sans-Medium.woff2 \
+            thmanyah-sans-Bold.woff2 \
+            thmanyah-sans-Black.woff2; do
+            test -s "android-app/app/src/main/assets/web/fonts/$font"
+          done
           if find android-app/app/src/main/assets/web/downloads -type f -name '*.apk' -print -quit 2>/dev/null | grep -q .; then
             echo "::error::APK files must not be copied into the APK's embedded web assets."
             exit 1
@@ -70,6 +104,14 @@ jobs:
           test -s "$APK_PATH"
           unzip -Z1 "$APK_PATH" | grep -Fxq 'assets/yalla_arabi_tv.ipk'
           unzip -Z1 "$APK_PATH" | grep -Fxq 'assets/web/index.html'
+          for font in \
+            thmanyah-sans-Light.woff2 \
+            thmanyah-sans-Regular.woff2 \
+            thmanyah-sans-Medium.woff2 \
+            thmanyah-sans-Bold.woff2 \
+            thmanyah-sans-Black.woff2; do
+            unzip -Z1 "$APK_PATH" | grep -Fxq "assets/web/fonts/$font"
+          done
           if unzip -Z1 "$APK_PATH" | grep -Eq '^assets/web/downloads/.*\.apk$'; then
             echo "::error::APK files must not be embedded inside the APK."
             exit 1
@@ -87,7 +129,17 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f public/downloads/yalla-arabi.apk
+          git add -f public/downloads/yalla-arabi.apk public/fonts lg-webos-app/fonts
+          for font in \
+            thmanyah-sans-Light.woff2 \
+            thmanyah-sans-Regular.woff2 \
+            thmanyah-sans-Medium.woff2 \
+            thmanyah-sans-Bold.woff2 \
+            thmanyah-sans-Black.woff2; do
+            if git ls-files --error-unmatch "$font" >/dev/null 2>&1; then
+              git add -u -- "$font"
+            fi
+          done
           if git diff --cached --quiet; then
             echo "The website APK is already up to date."
           else
