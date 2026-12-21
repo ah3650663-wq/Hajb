@@ -76,11 +76,11 @@ class WebRtcStreamService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val startCapture = intent?.action == ACTION_START_STREAM
-        startForegroundFor(startCapture || captureActive)
+        val projectionData = if (startCapture) intent?.projectionData() else null
+        startForegroundFor((startCapture && projectionData != null) || captureActive)
         startSignalServerIfNeeded()
 
         if (startCapture) {
-            val projectionData = intent?.projectionData()
             if (projectionData == null) {
                 streamError = "لم يصل إذن MediaProjection من Android."
             } else {
@@ -93,7 +93,7 @@ class WebRtcStreamService : Service() {
     }
 
     override fun onDestroy() {
-        stopScreenCapture()
+        stopScreenCapture(updateForeground = false)
         serverRunning = false
         signalServer?.let { server ->
             try {
@@ -111,7 +111,7 @@ class WebRtcStreamService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopScreenCapture()
+        stopScreenCapture(updateForeground = false)
         stopSelf(startId)
     }
 
@@ -187,7 +187,14 @@ class WebRtcStreamService : Service() {
                     .put("code", code)
                     .toString(),
             )
-            if (captureActive) createPeerConnection(conn)
+            if (captureActive) {
+                try {
+                    createPeerConnection(conn)
+                } catch (error: Exception) {
+                    streamError = error.message ?: error.javaClass.simpleName
+                    closePeerConnection()
+                }
+            }
         }
     }
 
@@ -203,29 +210,33 @@ class WebRtcStreamService : Service() {
     private fun handleSignal(conn: WebSocket, message: JSONObject) {
         mainHandler.post {
             if (conn !== activeTv || message.optString("code") != activePairCode) return@post
-            when (message.optString("type")) {
-                "answer" -> {
-                    val sdp = message.optString("sdp")
-                    if (sdp.isBlank()) {
-                        streamError = "وصلت إجابة WebRTC فارغة من التلفاز."
-                        return@post
+            try {
+                when (message.optString("type")) {
+                    "answer" -> {
+                        val sdp = message.optString("sdp")
+                        if (sdp.isBlank()) {
+                            streamError = "وصلت إجابة WebRTC فارغة من التلفاز."
+                            return@post
+                        }
+                        peerConnection?.setRemoteDescription(
+                            object : SdpObserver {
+                                override fun onCreateSuccess(description: SessionDescription?) = Unit
+                                override fun onSetSuccess() {
+                                    pendingIceCandidates.toList().forEach { peerConnection?.addIceCandidate(it) }
+                                    pendingIceCandidates.clear()
+                                }
+                                override fun onCreateFailure(error: String?) = Unit
+                                override fun onSetFailure(error: String?) {
+                                    streamError = "تعذر تطبيق إجابة WebRTC: ${error.orEmpty()}"
+                                }
+                            },
+                            SessionDescription(SessionDescription.Type.ANSWER, sdp),
+                        )
                     }
-                    peerConnection?.setRemoteDescription(
-                        object : SdpObserver {
-                            override fun onCreateSuccess(description: SessionDescription?) = Unit
-                            override fun onSetSuccess() {
-                                pendingIceCandidates.toList().forEach { peerConnection?.addIceCandidate(it) }
-                                pendingIceCandidates.clear()
-                            }
-                            override fun onCreateFailure(error: String?) = Unit
-                            override fun onSetFailure(error: String?) {
-                                streamError = "تعذر تطبيق إجابة WebRTC: ${error.orEmpty()}"
-                            }
-                        },
-                        SessionDescription(SessionDescription.Type.ANSWER, sdp),
-                    )
+                    "ice", "ice-candidate" -> addRemoteIceCandidate(message.optJSONObject("candidate"))
                 }
-                "ice", "ice-candidate" -> addRemoteIceCandidate(message.optJSONObject("candidate"))
+            } catch (error: Exception) {
+                streamError = error.message ?: error.javaClass.simpleName
             }
         }
     }
@@ -371,20 +382,29 @@ class WebRtcStreamService : Service() {
         connection.createOffer(
             object : SdpObserver {
                 override fun onCreateSuccess(description: SessionDescription) {
-                    val preferred = preferH264(description.description)
+                    val preferred = try {
+                        preferH264(description.description)
+                    } catch (error: Exception) {
+                        streamError = error.message ?: error.javaClass.simpleName
+                        return
+                    }
                     connection.setLocalDescription(
                         object : SdpObserver {
                             override fun onCreateSuccess(local: SessionDescription?) = Unit
                             override fun onSetSuccess() {
                                 val local = connection.localDescription ?: return
                                 if (activeTv === tv && tv.isOpen) {
-                                    tv.send(
-                                        JSONObject()
-                                            .put("type", "offer")
-                                            .put("code", activePairCode)
-                                            .put("sdp", local.description)
-                                            .toString(),
-                                    )
+                                    try {
+                                        tv.send(
+                                            JSONObject()
+                                                .put("type", "offer")
+                                                .put("code", activePairCode)
+                                                .put("sdp", local.description)
+                                                .toString(),
+                                        )
+                                    } catch (error: Exception) {
+                                        streamError = error.message ?: error.javaClass.simpleName
+                                    }
                                 }
                             }
                             override fun onCreateFailure(error: String?) = Unit
@@ -472,8 +492,9 @@ class WebRtcStreamService : Service() {
         return completed.await(1, TimeUnit.SECONDS) && sent.get()
     }
 
-    private fun stopScreenCapture() {
+    private fun stopScreenCapture(updateForeground: Boolean = true) {
         if (stoppingCapture) return
+        if (!captureActive && videoCapturer == null && videoSource == null && peerFactory == null) return
         stoppingCapture = true
         captureActive = false
         peerConnected = false
@@ -495,7 +516,7 @@ class WebRtcStreamService : Service() {
         eglBase = null
         peerFactory?.dispose()
         peerFactory = null
-        startForegroundFor(includeMediaProjection = false)
+        if (updateForeground) startForegroundFor(includeMediaProjection = false)
         stoppingCapture = false
     }
 

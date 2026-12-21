@@ -52,6 +52,10 @@ jobs:
           npm run lint
           npm run build
           test -s dist/index.html
+          if find dist -type f \( -name 'service-worker.js' -o -name 'sw.js' -o -name 'manifest.webmanifest' -o -name 'pwa-*.png' -o -name 'apple-touch-icon.png' \) -print -quit | grep -q .; then
+            echo "::error::PWA runtime assets must not be copied into the native web bundle."
+            exit 1
+          fi
           for font in \
             thmanyah-sans-Light.woff2 \
             thmanyah-sans-Regular.woff2 \
@@ -116,7 +120,7 @@ jobs:
             echo "::error::APK files must not be embedded inside the APK."
             exit 1
           fi
-          if unzip -Z1 "$APK_PATH" | grep -Eq '(^|/)(service-worker\.js|sw\.js|manifest\.webmanifest)$'; then
+          if unzip -Z1 "$APK_PATH" | grep -Eq '(^|/)(service-worker\.js|sw\.js|manifest\.webmanifest|pwa-[^/]+\.png|apple-touch-icon\.png)$'; then
             echo "::error::PWA runtime assets are not included in the native APK."
             exit 1
           fi
