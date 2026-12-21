@@ -10,6 +10,7 @@ export interface ApkStatus {
   sizeBytes: number;
   embeddedIpkAvailable: boolean;
   embeddedIpkSizeBytes: number;
+  probeFailed: boolean;
 }
 
 const DEFAULT_APK_STATUS: ApkStatus = {
@@ -19,6 +20,7 @@ const DEFAULT_APK_STATUS: ApkStatus = {
   sizeBytes: 0,
   embeddedIpkAvailable: false,
   embeddedIpkSizeBytes: 0,
+  probeFailed: false,
 };
 
 let cachedStatus: ApkStatus | null = null;
@@ -36,23 +38,30 @@ export function useApkStatus() {
       };
     }
 
-    apiFetch('/api/apk-status')
+    const apkProbe = fetch('/downloads/yalla-arabi.apk', {
+      method: 'HEAD',
+      cache: 'no-store',
+    }).catch(() => null);
+    const metadata = apiFetch('/api/apk-status')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: Partial<ApkStatus> | null) => {
-        if (!active || !data) return;
+      .catch(() => null);
+
+    Promise.all([apkProbe, metadata]).then(([apkResponse, data]: [
+      Response | null,
+      Partial<ApkStatus> | null,
+    ]) => {
+        if (!active) return;
         const next: ApkStatus = {
-          available: Boolean(data.available),
-          fileName: data.fileName || 'yalla-arabi.apk',
-          downloadUrl: data.downloadUrl || '/downloads/yalla-arabi.apk',
-          sizeBytes: Number(data.sizeBytes) || 0,
-          embeddedIpkAvailable: Boolean(data.embeddedIpkAvailable),
-          embeddedIpkSizeBytes: Number(data.embeddedIpkSizeBytes) || 0,
+          available: Boolean(apkResponse?.ok),
+          fileName: 'yalla-arabi.apk',
+          downloadUrl: '/downloads/yalla-arabi.apk',
+          sizeBytes: Number(apkResponse?.headers.get('content-length')) || 0,
+          embeddedIpkAvailable: Boolean(data?.embeddedIpkAvailable),
+          embeddedIpkSizeBytes: Number(data?.embeddedIpkSizeBytes) || 0,
+          probeFailed: apkResponse === null,
         };
         cachedStatus = next;
         setStatus(next);
-      })
-      .catch(() => {
-        // Keep honest default: available = false
       })
       .finally(() => {
         if (active) setChecked(true);
@@ -67,15 +76,12 @@ export function useApkStatus() {
 
 interface ApkDownloadButtonProps {
   variant?: 'header' | 'hero';
-  onMissingBuild?: () => void;
 }
 
 export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
   variant = 'hero',
-  onMissingBuild,
 }) => {
-  const { status } = useApkStatus();
-  const [notice, setNotice] = useState(false);
+  const { status, checked } = useApkStatus();
   if (isNativeAndroid()) return null;
 
   const label = 'تحميل تطبيق يلا عربي (APK)';
@@ -89,8 +95,8 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
       ? 'min-h-[40px] inline-flex items-center gap-2 px-3.5 sm:px-4 text-xs font-semibold rounded-[8px] bg-[#10B981] hover:bg-[#059669] text-[#0B0F0E] hover:text-[#FFFFFF] transition-colors cursor-pointer whitespace-nowrap shrink-0'
       : 'min-h-[46px] inline-flex items-center justify-center gap-2 px-5 text-sm font-semibold rounded-[8px] bg-[#10B981] hover:bg-[#059669] text-[#0B0F0E] hover:text-[#FFFFFF] transition-colors cursor-pointer whitespace-nowrap shrink-0';
 
-  if (status.available) {
-    return (
+  return (
+    <div className={variant === 'header' ? 'shrink-0' : 'inline-flex flex-col items-start gap-2'}>
       <a
         href={status.downloadUrl}
         download="yalla-arabi.apk"
@@ -101,26 +107,9 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
           {variant === 'header' ? 'تحميل APK' : `${label}${sizeLabel}`}
         </span>
       </a>
-    );
-  }
-
-  return (
-    <div className={variant === 'header' ? 'relative shrink-0' : 'inline-flex flex-col items-start gap-2'}>
-      <button
-        type="button"
-        onClick={() => {
-          setNotice((prev) => !prev);
-          onMissingBuild?.();
-        }}
-        className={buttonClasses}
-      >
-        <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-        <span>{variant === 'header' ? 'تحميل APK' : label}</span>
-      </button>
-
-      {notice && variant === 'hero' && (
-        <p className="max-w-lg text-xs text-[#CBD5D2] bg-[#121917] border border-[#CBD5D2]/20 rounded-[8px] px-3 py-2 leading-relaxed">
-          ملف <bdi dir="ltr" className="ltr-isolate font-mono text-[#FFFFFF]">yalla-arabi.apk</bdi> غير مولَّد داخل هذه البيئة السحابية لعدم توفر Android SDK/Gradle هنا. شغّل مسار البناء <bdi dir="ltr" className="ltr-isolate font-mono text-[#FFFFFF]">.github/workflows/build-apk.yml</bdi> لإنتاج APK الحقيقي مع <bdi dir="ltr" className="ltr-isolate font-mono text-[#FFFFFF]">yalla_arabi_tv.ipk</bdi> المدمج داخله وتوفيره مباشرة على <bdi dir="ltr" className="ltr-isolate font-mono text-[#FFFFFF]">/downloads/yalla-arabi.apk</bdi>.
+      {!status.available && checked && status.probeFailed && variant === 'hero' && (
+        <p className="max-w-lg text-xs text-[#CBD5D2]">
+          تعذر التحقق من حجم الملف حالياً؛ رابط التنزيل المباشر متاح للمحاولة.
         </p>
       )}
     </div>

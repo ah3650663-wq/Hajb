@@ -21,6 +21,10 @@ android {
         versionCode = 3
         versionName = "3.0.0"
 
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 

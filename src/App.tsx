@@ -299,7 +299,6 @@ export function App() {
           <div className="shrink-0">
             <ApkDownloadButton
               variant="header"
-              onMissingBuild={() => navigateToTab('android')}
             />
           </div>
         )}

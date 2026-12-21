@@ -133,8 +133,10 @@ export const AndroidHubView: React.FC<AndroidHubViewProps> = ({ gamepad }) => {
                 : !checked
                 ? 'جاري التحقق...'
                 : status.available
-                ? `متاح للتحميل المباشر (${(status.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`
-                : 'لم يُبنَ بعد في هذه البيئة (يتطلب تشغيل CI)'}
+                ? `متاح للتحميل المباشر${status.sizeBytes > 0 ? ` (${(status.sizeBytes / (1024 * 1024)).toFixed(1)} MB)` : ''}`
+                : status.probeFailed
+                ? 'تعذر التحقق من الملف حالياً؛ رابط التنزيل المباشر متاح'
+                : 'رابط التنزيل المباشر غير متاح حالياً'}
             </div>
             <div dir="ltr" className="font-mono text-[#CBD5D2] pt-0.5">
               <bdi dir="ltr" className="ltr-isolate">/downloads/yalla-arabi.apk</bdi>
