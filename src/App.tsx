@@ -17,6 +17,8 @@ import { TvReceiverView } from './components/TvReceiverView';
 import { QrScannerModal } from './components/QrScannerModal';
 import { ApkDownloadButton } from './components/ApkDownloadButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { apiFetch } from './utils/apiClient';
+import { isNativeAndroid } from './utils/nativeBridge';
 
 type AppTab = 'live' | 'android' | 'lg-tv' | 'setup';
 
@@ -68,6 +70,8 @@ export function App() {
     return new URLSearchParams(window.location.search).get('mode') === 'tv';
   });
   const [activeTab, setActiveTab] = useState<AppTab>('live');
+  const activeTabRef = useRef<AppTab>('live');
+  const tabHistoryRef = useRef<AppTab[]>([]);
   const [prefs, setPrefs] = useState<UserPrefs>(() => loadPrefs());
   const [groqConfigured, setGroqConfigured] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
@@ -82,6 +86,40 @@ export function App() {
 
   const pairClientRef = useRef<YallaArabiPairClient | null>(null);
   const gamepad = useGamepad('none', () => {});
+  const nativeAndroid = isNativeAndroid();
+
+  const navigateToTab = useCallback((tab: AppTab) => {
+    if (activeTabRef.current === tab) return;
+    tabHistoryRef.current.push(activeTabRef.current);
+    activeTabRef.current = tab;
+    setActiveTab(tab);
+  }, []);
+
+  useEffect(() => {
+    if (!nativeAndroid) return;
+    window.__yallaAndroidBack = () => {
+      if (qrModalOpen) {
+        setQrModalOpen(false);
+        return true;
+      }
+      if (tvMode) {
+        setTvMode(false);
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('mode');
+        nextUrl.searchParams.delete('overlay');
+        window.history.replaceState({}, '', nextUrl.toString());
+        return true;
+      }
+      const previousTab = tabHistoryRef.current.pop();
+      if (!previousTab) return false;
+      activeTabRef.current = previousTab;
+      setActiveTab(previousTab);
+      return true;
+    };
+    return () => {
+      delete window.__yallaAndroidBack;
+    };
+  }, [nativeAndroid, qrModalOpen, tvMode]);
 
   useEffect(() => {
     try {
@@ -97,7 +135,7 @@ export function App() {
 
   // Honest server provider check (boolean flags only — zero secrets exposed)
   useEffect(() => {
-    fetch('/api/health')
+    apiFetch('/api/health')
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { groqConfigured?: boolean; geminiConfigured?: boolean } | null) => {
         if (!data) return;
@@ -149,7 +187,7 @@ export function App() {
     pairClientRef.current = client;
     if (cleanPairCode) {
       client.connect(cleanPairCode);
-      setActiveTab('lg-tv');
+      navigateToTab('lg-tv');
       const nextUrl = new URL(window.location.href);
       nextUrl.searchParams.delete('pair');
       window.history.replaceState({}, '', nextUrl.toString());
@@ -159,7 +197,7 @@ export function App() {
       client.disconnect();
       pairClientRef.current = null;
     };
-  }, [tvMode]);
+  }, [tvMode, navigateToTab]);
 
   const handleJoinRoomCode = useCallback((code: string) => {
     setPairedTv((prev) => ({ ...prev, error: null }));
@@ -219,7 +257,7 @@ export function App() {
         {/* Zone 1: Brand lockup */}
         <button
           type="button"
-          onClick={() => setActiveTab('live')}
+          onClick={() => navigateToTab('live')}
           className="flex items-center gap-2.5 shrink-0 whitespace-nowrap cursor-pointer"
         >
           <img
@@ -243,7 +281,7 @@ export function App() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => navigateToTab(tab.id)}
                 className={`py-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
                   isActive
                     ? 'border-[#10B981] text-[#FFFFFF] font-semibold'
@@ -257,12 +295,14 @@ export function App() {
         </nav>
 
         {/* Zone 3: Single Primary Action — Direct APK Download */}
-        <div className="shrink-0">
-          <ApkDownloadButton
-            variant="header"
-            onMissingBuild={() => setActiveTab('android')}
-          />
-        </div>
+        {!nativeAndroid && (
+          <div className="shrink-0">
+            <ApkDownloadButton
+              variant="header"
+              onMissingBuild={() => navigateToTab('android')}
+            />
+          </div>
+        )}
       </header>
 
       {/* Main Content */}
@@ -278,20 +318,20 @@ export function App() {
             geminiConfigured={geminiConfigured}
             onUpdateTvStyle={(tvStyle) => setPrefs((p) => ({ ...p, tvStyle }))}
             onSendSubtitleToTv={handleSendSubtitleToTv}
-            onNavigateTab={setActiveTab}
+            onNavigateTab={navigateToTab}
           />
         )}
 
         {activeTab === 'android' && <AndroidHubView gamepad={gamepad} />}
 
-        {activeTab === 'lg-tv' && (
+        <div hidden={activeTab !== 'lg-tv'}>
           <LgWebosHubView
             pairedTv={pairedTv}
             onOpenQrScanner={() => setQrModalOpen(true)}
             onJoinRoomCode={handleJoinRoomCode}
             onDisconnectPair={handleDisconnectPair}
           />
-        )}
+        </div>
 
         {activeTab === 'setup' && (
           <SetupStatusView
@@ -322,7 +362,7 @@ export function App() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => navigateToTab(tab.id)}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors ${
                 active ? 'text-[#10B981]' : 'text-[#CBD5D2]'
               }`}
@@ -341,7 +381,7 @@ export function App() {
         onClose={() => setQrModalOpen(false)}
         onCodeDetected={(code) => {
           handleJoinRoomCode(code);
-          setActiveTab('lg-tv');
+          navigateToTab('lg-tv');
         }}
       />
 

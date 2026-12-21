@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { handleApiCors } from '../../lib/apiCors';
 
 const freeCache = new Map<string, string>();
 
@@ -26,6 +27,7 @@ function sendJson(res: ServerResponse, status: number, payload: Record<string, u
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  if (handleApiCors(req, res)) return;
   if (req.method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'Method not allowed' });
     return;

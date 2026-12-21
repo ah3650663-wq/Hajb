@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
+import { apiFetch } from '../utils/apiClient';
+import { isNativeAndroid } from '../utils/nativeBridge';
 
 export interface ApkStatus {
   available: boolean;
@@ -27,7 +29,14 @@ export function useApkStatus() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/apk-status')
+    if (isNativeAndroid()) {
+      setChecked(true);
+      return () => {
+        active = false;
+      };
+    }
+
+    apiFetch('/api/apk-status')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: Partial<ApkStatus> | null) => {
         if (!active || !data) return;
@@ -67,6 +76,7 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
 }) => {
   const { status } = useApkStatus();
   const [notice, setNotice] = useState(false);
+  if (isNativeAndroid()) return null;
 
   const label = 'تحميل تطبيق يلا عربي (APK)';
   const sizeLabel =
@@ -110,7 +120,7 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
 
       {notice && variant === 'hero' && (
         <p className="max-w-lg text-xs text-[#CBD5D2] bg-[#121917] border border-[#CBD5D2]/20 rounded-[8px] px-3 py-2 leading-relaxed">
-          ملف <span className="font-mono text-[#FFFFFF]">yalla-arabi.apk</span> غير مولَّد داخل هذه البيئة السحابية لعدم توفر Android SDK/Gradle هنا. شغّل مسار البناء <span className="font-mono text-[#FFFFFF]">.github/workflows/build-apk.yml</span> لإنتاج APK الحقيقي مع <span className="font-mono text-[#FFFFFF]">yalla_arabi_tv.ipk</span> المدمج داخله وتوفيره مباشرة على <span className="font-mono text-[#FFFFFF]">/downloads/yalla-arabi.apk</span>.
+          ملف <bdi dir="ltr" className="ltr-isolate font-mono text-[#FFFFFF]">yalla-arabi.apk</bdi> غير مولَّد داخل هذه البيئة السحابية لعدم توفر Android SDK/Gradle هنا. شغّل مسار البناء <bdi dir="ltr" className="ltr-isolate font-mono text-[#FFFFFF]">.github/workflows/build-apk.yml</bdi> لإنتاج APK الحقيقي مع <bdi dir="ltr" className="ltr-isolate font-mono text-[#FFFFFF]">yalla_arabi_tv.ipk</bdi> المدمج داخله وتوفيره مباشرة على <bdi dir="ltr" className="ltr-isolate font-mono text-[#FFFFFF]">/downloads/yalla-arabi.apk</bdi>.
         </p>
       )}
     </div>

@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val apiBaseUrl = providers.gradleProperty("API_BASE_URL")
+    .orElse(providers.environmentVariable("API_BASE_URL"))
+    .getOrElse("")
+    .trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "com.yallaarabi.app"
     compileSdk = 35
@@ -14,8 +21,7 @@ android {
         versionCode = 3
         versionName = "3.0.0"
 
-        // Set your deployed Vercel API proxy URL (never store API keys inside the APK!)
-        buildConfigField("String", "TRANSLATE_PROXY_URL", "\"https://YOUR-DOMAIN.vercel.app/api/translate\"")
+        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 
     buildTypes {
@@ -39,6 +45,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.webkit:webkit:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Maintained JSch fork supporting OpenSSH/RSA passphrase-encrypted keys, SFTP & SSH exec for LG webOS

@@ -28,6 +28,21 @@ jobs:
           test -s android-app/app/src/main/assets/yalla_arabi_tv.ipk
           ls -lh dist-webos/yalla_arabi_tv.ipk android-app/app/src/main/assets/yalla_arabi_tv.ipk
 
+      - name: Install web dependencies and build production web app
+        run: |
+          npm install --no-package-lock --no-audit --no-fund
+          npm run lint
+          npm run build
+          test -s dist/index.html
+          rm -rf android-app/app/src/main/assets/web
+          mkdir -p android-app/app/src/main/assets/web
+          rsync -a --exclude='/downloads/' dist/ android-app/app/src/main/assets/web/
+          test -s android-app/app/src/main/assets/web/index.html
+          if find android-app/app/src/main/assets/web/downloads -type f -name '*.apk' -print -quit 2>/dev/null | grep -q .; then
+            echo "::error::APK files must not be copied into the APK's embedded web assets."
+            exit 1
+          fi
+
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
@@ -46,11 +61,23 @@ jobs:
 
       - name: Build native Android APK (with embedded yalla_arabi_tv.ipk)
         working-directory: android-app
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
-          gradle assembleDebug --stacktrace
+          node -e 'const u = new URL(process.env.API_BASE_URL); if (u.protocol !== "https:" || u.pathname !== "/" || u.search || u.hash) throw new Error("API_BASE_URL must be an HTTPS origin without a path.");'
+          gradle assembleDebug --stacktrace -PAPI_BASE_URL="$API_BASE_URL"
           APK_PATH=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK_PATH"
           unzip -Z1 "$APK_PATH" | grep -Fxq 'assets/yalla_arabi_tv.ipk'
+          unzip -Z1 "$APK_PATH" | grep -Fxq 'assets/web/index.html'
+          if unzip -Z1 "$APK_PATH" | grep -Eq '^assets/web/downloads/.*\.apk$'; then
+            echo "::error::APK files must not be embedded inside the APK."
+            exit 1
+          fi
+          if unzip -Z1 "$APK_PATH" | grep -Eq '(^|/)(service-worker\.js|sw\.js|manifest\.webmanifest)$'; then
+            echo "::error::PWA runtime assets are not included in the native APK."
+            exit 1
+          fi
           mkdir -p ../public/downloads
           cp "$APK_PATH" ../public/downloads/yalla-arabi.apk
           ls -lh ../public/downloads/yalla-arabi.apk

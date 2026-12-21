@@ -1,8 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import type { IncomingMessage, ServerResponse } from 'http';
+import { handleApiCors } from '../lib/apiCors';
 
-export default function handler(_req: IncomingMessage, res: ServerResponse) {
+export default function handler(req: IncomingMessage, res: ServerResponse) {
+  if (handleApiCors(req, res)) return;
   const apkFilePath = path.resolve(process.cwd(), 'public', 'downloads', 'yalla-arabi.apk');
   const embeddedIpkPath = path.resolve(
     process.cwd(),

@@ -32,6 +32,7 @@ import {
 import { TvPairingView } from './TvPairingView';
 import { PWAInstallButton } from './PWAInstallButton';
 import { downloadAndroidApkProjectZip } from '../utils/androidApkBuilder';
+import { apiFetch } from '../utils/apiClient';
 
 interface TvAppHubViewProps {
   pairedTv: PairedTvState;
@@ -118,7 +119,7 @@ export const TvAppHubView: React.FC<TvAppHubViewProps> = ({
     setLgChecking(true);
     setLgResult(null);
     try {
-      const res = await fetch('/api/tv/lg-dev-check', {
+      const res = await apiFetch('/api/tv/lg-dev-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ip: lgIp.trim(), passphrase: lgPassphrase.trim() }),

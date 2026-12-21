@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { handleApiCors } from '../lib/apiCors';
 
 type ProfanityMode = 'replacement' | 'censored' | 'raw';
 type DialectId = 'msa' | 'sudanese' | 'egyptian' | 'qatari' | 'saudi';
@@ -117,6 +118,7 @@ function sendJson(res: ServerResponse, status: number, payload: Record<string, u
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  if (handleApiCors(req, res)) return;
   pruneRooms();
 
   if (req.method === 'GET') {

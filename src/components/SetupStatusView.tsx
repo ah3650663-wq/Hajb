@@ -4,6 +4,8 @@ import { DialectId, ProfanityFilterMode, TvSubtitleStyle } from '../types';
 import { LANGUAGE_PACKS } from '../data/languagePacks';
 import { translationHashCache, TranslationCacheStats } from '../utils/translationCache';
 import { getControllerShortLabel, GamepadStatus } from '../hooks/useGamepad';
+import { getApiBaseUrl } from '../utils/apiClient';
+import { isNativeAndroid } from '../utils/nativeBridge';
 
 interface SetupStatusViewProps {
   dialect: DialectId;
@@ -31,6 +33,8 @@ export const SetupStatusView: React.FC<SetupStatusViewProps> = ({
   const [stats, setStats] = useState<TranslationCacheStats>(() =>
     translationHashCache.getStats()
   );
+  const nativeAndroid = isNativeAndroid();
+  const apiBaseUrl = getApiBaseUrl();
 
   const handleClearCache = () => {
     translationHashCache.clear();
@@ -46,6 +50,13 @@ export const SetupStatusView: React.FC<SetupStatusViewProps> = ({
         <p className="text-xs sm:text-sm text-[#CBD5D2]">
           المفاتيح لا تُدخل هنا أبداً؛ تُقرأ بأمان من متغيرات البيئة داخل Vercel (<span className="font-mono">GROQ_API_KEY</span> و<span className="font-mono">GEMINI_API_KEY</span>).
         </p>
+        {nativeAndroid && (
+          <p className={`text-xs ${apiBaseUrl ? 'text-[#10B981]' : 'text-amber-300'}`}>
+            خادم API للترجمة: {apiBaseUrl
+              ? <bdi dir="ltr" className="ltr-isolate font-mono">{apiBaseUrl}</bdi>
+              : 'غير مضبوط في API_BASE_URL لهذا البناء.'}
+          </p>
+        )}
       </div>
 
       {/* Honest Server Provider Readiness */}

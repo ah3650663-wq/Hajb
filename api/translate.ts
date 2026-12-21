@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { handleApiCors } from '../lib/apiCors';
 
 type DialectId = 'msa' | 'sudanese' | 'egyptian' | 'qatari' | 'saudi';
 type ProfanityMode = 'replacement' | 'censored' | 'raw';
@@ -88,6 +89,7 @@ function parseAiJson(raw: string) {
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  if (handleApiCors(req, res)) return;
   if (req.method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'Method not allowed' });
     return;

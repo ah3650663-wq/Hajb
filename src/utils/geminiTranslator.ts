@@ -1,4 +1,5 @@
 import { DialectId, ProfanityCategory, ProfanityFilterMode } from '../types';
+import { apiFetch } from './apiClient';
 
 export interface ServerTranslationResponse {
   translatedArabic: string;
@@ -18,7 +19,7 @@ export interface FreeTranslationResponse {
 export async function translateWithFreeNeural(
   text: string
 ): Promise<FreeTranslationResponse> {
-  const response = await fetch('/api/translate/free', {
+  const response = await apiFetch('/api/translate/free', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),
@@ -46,7 +47,7 @@ export async function translateWithServer(params: {
   customReplacements: string[];
   customBlockedWords: string[];
 }): Promise<ServerTranslationResponse> {
-  const response = await fetch('/api/translate', {
+  const response = await apiFetch('/api/translate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

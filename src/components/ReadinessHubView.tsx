@@ -14,6 +14,7 @@ import {
   Tv,
   Unlink,
 } from 'lucide-react';
+import { apiFetch } from '../utils/apiClient';
 import {
   BuiltInRemotePlayConfig,
   ConsolePlatform,
@@ -230,7 +231,7 @@ export const ReadinessHubView: React.FC<ReadinessHubViewProps> = ({
     setProbing(true);
     setProbeResult(null);
     try {
-      const res = await fetch('/api/console/probe', {
+      const res = await apiFetch('/api/console/probe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

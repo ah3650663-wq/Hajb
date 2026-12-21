@@ -5,6 +5,7 @@ import {
   sendCastMuteCommand,
   sendCastShieldCommand,
 } from './castClient';
+import { apiFetch } from './apiClient';
 
 export const LG_REGISTER_PAYLOAD = (clientKey?: string) => ({
   type: 'register',
@@ -134,7 +135,7 @@ export async function discoverNearbyTvs(
     try {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 3200);
-      const res = await fetch('/api/tv/discover', {
+      const res = await apiFetch('/api/tv/discover', {
         method: 'GET',
         signal: controller.signal,
       });
@@ -295,7 +296,7 @@ export class LgWebOsConnection {
   private async testServerLan(device: TvDevice) {
     this.onStatusChange('connecting', `جاري اختبار الربط عبر الشبكة المحلية مع ${device.name}...`);
     try {
-      const res = await fetch('/api/tv/command', {
+      const res = await apiFetch('/api/tv/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -369,7 +370,7 @@ export class LgWebOsConnection {
 
     if (device.mode === 'server_lan') {
       try {
-        const res = await fetch('/api/tv/command', {
+        const res = await apiFetch('/api/tv/command', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -469,7 +470,7 @@ export class LgWebOsConnection {
 
     if (device.mode === 'server_lan') {
       try {
-        const res = await fetch('/api/tv/command', {
+        const res = await apiFetch('/api/tv/command', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

@@ -5,6 +5,7 @@ import {
   SyncedSubtitlePayload,
   TvSubtitleStyle,
 } from '../types';
+import { apiFetch, getApiBaseUrl } from './apiClient';
 
 export type PairTransportMode = 'ws' | 'http' | 'local_tab' | 'offline';
 
@@ -76,6 +77,14 @@ export class YallaArabiPairClient {
   }
 
   private getWsUrl(): string {
+    const apiBase = getApiBaseUrl();
+    if (apiBase) {
+      const base = new URL(apiBase);
+      base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
+      base.pathname = '/ws/pair';
+      return base.toString();
+    }
+    if (window.YallaArabiNative?.isNativeAndroid()) return '';
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${protocol}//${window.location.host}/ws/pair`;
   }
@@ -233,7 +242,13 @@ export class YallaArabiPairClient {
     }
 
     try {
-      const ws = new WebSocket(this.getWsUrl());
+      const wsUrl = this.getWsUrl();
+      if (!wsUrl) {
+        if (this.roomCode) this.startHttpFallback();
+        else this.setTransport('offline');
+        return;
+      }
+      const ws = new WebSocket(wsUrl);
       this.ws = ws;
       let openedThisAttempt = false;
 
@@ -332,7 +347,7 @@ export class YallaArabiPairClient {
     try {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 3500);
-      const res = await fetch('/api/pair', {
+      const res = await apiFetch('/api/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -377,7 +392,7 @@ export class YallaArabiPairClient {
     try {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(
+      const res = await apiFetch(
         `/api/pair?code=${encodeURIComponent(this.roomCode)}&role=${this.role}`,
         { signal: controller.signal }
       );

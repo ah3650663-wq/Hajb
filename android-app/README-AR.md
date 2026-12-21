@@ -1,27 +1,37 @@
-# تطبيق Android الحقيقي — يلا عربي (Yalla Arabi)
+# تطبيق Android — يلا عربي
 
-هذا المشروع (`android-app/`) تطبيق Kotlin/Gradle أصلي بدون أي الاعتماد على PWA أو المتصفح.
+تطبيق Android يحمّل واجهة الإنتاج المبنية من Vite داخل `WebViewAssetLoader` على
+`https://appassets.androidplatform.net/assets/web/index.html`. لا يعتمد APK على
+PWA أو على الموقع المحمّل من عنوان ويب خارجي. تبقى واجهة React/CSS نفسها المستخدمة
+في الموقع، مع جسر Kotlin للعمليات التي ينفذها التطبيق فعلياً.
 
-## المزايا الحقيقية المدمجة
-- **شاشة «تثبيت على تلفاز LG» (`LgTvInstallerActivity.kt` + `LgTvInstaller.kt`)**:
-  تنفّذ جميع الخطوات الحقيقية من الجوال بدون كمبيوتر:
-  1. فحص الوصول إلى التلفاز على الشبكة المحلية (TCP `:9991` / `:9922`).
-  2. سحب مفتاح SSH الخاص من `http://<TV_IP>:9991/webos_rsa`.
-  3. فك تشفير المفتاح باستخدام `Passphrase` المدخل عبر `JSch`.
-  4. فتح جلسة SSH/SFTP حقيقية على المنفذ `9922` بالمستخدم `prisoner`.
-  5. رفع `assets/yalla_arabi_tv.ipk` المدمج داخل موارد الـ APK إلى `/media/developer/temp/yalla_arabi_tv.ipk`.
-  6. تنفيذ أمر التثبيت الرسمي عبر `luna-send` لخدمة `com.webos.appInstallService/dev/install` وعرض التقدم أو الخطأ الحقيقي.
-- **مقارنة نصية (Hash/Diff) وذاكرة محلية (`TranslationHashCache.kt`)** قبل استدعاء الترجمة.
-- **وضعان لليد بالبلوتوث (`RemotePlayConfig.kt`)**: مباشرة بالكونسل (`0ms` إضافي) أو التمرير عبر Android.
-- **خادم إشارة ونبضة اتصال محلي (`WebRtcStreamService.kt`)** على المنفذ `:8080` مع مستهدف بث WebRTC بدقة `1080p @ 60fps` (بدون HLS).
+## التكاملات الفعلية
 
-## بناء الحزمتين (IPK + APK)
+- **تثبيت LG webOS** عبر `LgTvInstaller.kt`: فحص منفذي LAN، سحب مفتاح Developer
+  Mode، فك تشفيره، اتصال SSH/SFTP بالمستخدم `prisoner`، رفع IPK المضمّن، ثم
+  `luna-send-pub` ومتابعة حالة التثبيت حتى النجاح أو الخطأ/انتهاء المهلة.
+- **خادم الإشارة المحلي** عبر `WebRtcStreamService.kt`: WebSocket ونبضة اتصال على
+  المنفذ `8080`. تشغيله لا يعني وجود التقاط شاشة أو بث فيديو؛ هذه الوظائف ليست
+  منفذة في هذا الخادم.
+- **وضع الكنترولر** محفوظ كتفضيل فقط. التطبيق لا يغيّر اقتران Bluetooth ولا يمرّر
+  مدخلات اللعبة إلى الكونسل حالياً.
+- الترجمة تستخدم `/api/...` من خادم Vercel المضبوط في `API_BASE_URL`، ولا تُضمّن
+  مفاتيح `GROQ_API_KEY` أو `GEMINI_API_KEY` في APK.
+
+## إعداد رابط API وبناء APK
+
+مرّر أصل موقع Vercel (دون `/api`) إلى Gradle عبر متغير البيئة أو خاصية Gradle:
+
 ```bash
-# 1) بناء yalla_arabi_tv.ipk ودمجه داخل android-app/app/src/main/assets/
-./lg-webos-app/build-ipk.sh
-
-# 2) بناء yalla-arabi.apk
-cd android-app && gradle assembleDebug
-cp app/build/outputs/apk/debug/app-debug.apk ../public/downloads/yalla-arabi.apk
+export API_BASE_URL=https://your-production-domain.vercel.app
+gradle assembleDebug -PAPI_BASE_URL="$API_BASE_URL"
 ```
-أو شغّل مسار GitHub Actions: `.github/workflows/build-apk.yml`.
+
+يبني GitHub Actions حزمة webOS، ثم الواجهة (`npm run lint` و`npm run build`)،
+وينسخ `dist/` إلى موارد APK مع استبعاد `downloads/`، وأخيراً يبني APK ويتحقق من
+وجود `assets/web/index.html` و`assets/yalla_arabi_tv.ipk`.
+
+## الخط
+
+لا توجد ملفات Thmanyah Sans مرخّصة مضمّنة في المستودع. لذلك تستخدم الواجهة الخطوط
+المتاحة حالياً ولا تدّعي تفعيل Thmanyah Sans.

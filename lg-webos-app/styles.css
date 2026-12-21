@@ -6,7 +6,7 @@
   --emerald-dark: #059669;
   --text: #FFFFFF;
   --muted: #CBD5D2;
-  --border: rgba(203, 213, 210, 0.16);
+  --border: #243530;
 }
 
 * {
@@ -21,7 +21,7 @@ body {
   height: 100%;
   background-color: #0B0F0E;
   color: #FFFFFF;
-  font-family: "Thmanyah Sans", "IBM Plex Sans Arabic", Arial, sans-serif;
+  font-family: "IBM Plex Sans Arabic", Arial, sans-serif;
   overflow: hidden;
   direction: rtl;
 }

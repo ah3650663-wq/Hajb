@@ -12,6 +12,7 @@ import { translateWithServer } from '../utils/geminiTranslator';
 import { translationHashCache, TranslationCacheStats } from '../utils/translationCache';
 import { getControllerShortLabel, GamepadStatus } from '../hooks/useGamepad';
 import { ApkDownloadButton } from './ApkDownloadButton';
+import { isNativeAndroid } from '../utils/nativeBridge';
 
 interface LiveWorkspaceViewProps {
   dialect: DialectId;
@@ -42,6 +43,7 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const nativeAndroid = isNativeAndroid();
 
   const [streamSource, setStreamSource] = useState<StreamSource>('none');
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -244,14 +246,16 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {!hasLiveVideo ? (
             <>
-              <button
-                type="button"
-                onClick={() => void startDisplayCapture()}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-[8px] bg-[#10B981] hover:bg-[#059669] text-[#0B0F0E] hover:text-[#FFFFFF] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <MonitorUp className="w-4 h-4" aria-hidden="true" />
-                <span>مشاركة نافذة Remote Play / HDMI</span>
-              </button>
+              {!nativeAndroid && (
+                <button
+                  type="button"
+                  onClick={() => void startDisplayCapture()}
+                  className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-[8px] bg-[#10B981] hover:bg-[#059669] text-[#0B0F0E] hover:text-[#FFFFFF] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <MonitorUp className="w-4 h-4" aria-hidden="true" />
+                  <span>مشاركة نافذة Remote Play / HDMI</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void startCameraCapture()}
@@ -304,7 +308,9 @@ export const LiveWorkspaceView: React.FC<LiveWorkspaceViewProps> = ({
                 لا يوجد ربط وهمي — ابدأ بثاً فعلياً
               </h2>
               <p className="text-xs sm:text-sm text-[#CBD5D2] leading-relaxed">
-                لا تظهر حالة «متصل» إلا عند وجود بث فيديو فعلي أو نبضة اتصال حقيقية. شارك نافذة Remote Play / Capture Card مباشرة هنا، أو ثبّت تطبيق Android + حزمة LG webOS (.ipk) للبث المحلي بدقة مستهدفة 1080p @ 60fps.
+                {nativeAndroid
+                  ? 'نسخة Android الحالية لا تلتقط شاشة الألعاب ولا تبث فيديو؛ يمكن فتح معاينة الكاميرا وإدخال النص يدوياً للترجمة.'
+                  : <>لا تظهر حالة «متصل» إلا عند وجود بث فيديو فعلي أو نبضة اتصال حقيقية. شارك نافذة Remote Play / Capture Card مباشرة هنا، أو ثبّت تطبيق Android + حزمة LG webOS (.ipk) للبث المحلي بدقة مستهدفة <bdi dir="ltr" className="ltr-isolate">1080p @ 60fps</bdi>.</>}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
